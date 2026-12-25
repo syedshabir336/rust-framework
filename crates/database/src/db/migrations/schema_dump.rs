@@ -463,6 +463,10 @@ impl Client {
     fn sqlite(connection: &Connection) -> Result<Self> {
         let options = match DriverOptions::resolve(&connection.writer_source(), &connection.base_path(), None)? {
             DriverOptions::Sqlite(options) => options,
+            #[cfg(feature = "database-turso")]
+            DriverOptions::Turso(_) => {
+                return Err(crate::error::fail("external SQLite schema dump is unavailable for remote Turso databases"));
+            }
             #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
             _ => return Err(crate::error::fail("database connection doesn't use SQLite")),
         };
