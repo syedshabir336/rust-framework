@@ -81,7 +81,7 @@ impl TursoConn {
 
     /// Whether the underlying connection is currently in autocommit mode.
     pub(crate) fn is_autocommit(&self) -> bool {
-        self.connection.is_autocommit()
+        self.transaction.is_none()
     }
 
     /// Number of rows changed by the most recent statement on this connection.
