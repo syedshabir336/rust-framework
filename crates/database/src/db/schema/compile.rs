@@ -16,7 +16,7 @@ use crate::Result;
 use crate::db::builder::{Fragment, Parameters, render, search_language, sql_name};
 use crate::db::identifier::{TableName, quote};
 use crate::db::literal::escape;
-use crate::db::{Condition, Driver, Expr, Literal, Value};
+use crate::db::{Condition, Driver, Expr, Literal, SqlDialect, Value};
 
 /// One step of a schema change. SQLite can't alter some things in place, so it changes them from
 /// the table's current definition, which only the database knows.
@@ -45,14 +45,14 @@ pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
         }
         Operation::Rename { from, to } => {
             let sql = match driver {
-                Driver::MySql | Driver::MariaDb => format!("rename table {} to {}", ddl.table(from), ddl.table(to)),
-                Driver::Postgres | Driver::Sqlite => {
+                SqlDialect::MySql | SqlDialect::MariaDb => format!("rename table {} to {}", ddl.table(from), ddl.table(to)),
+                SqlDialect::Postgres | SqlDialect::Sqlite => {
                     format!("alter table {} rename to {}", ddl.table(from), ddl.quote(&to.name))
                 }
             };
             ddl.sql(sql);
             // PostgreSQL names a primary key after its table, and `drop_primary` looks for that name...
-            if driver == Driver::Postgres {
+            if driver == SqlDialect::Postgres {
                 let sql = format!(
                     "alter index if exists {} rename to {}",
                     ddl.index_in_schema(from, &format!("{}_pkey", from.name)),
@@ -62,8 +62,8 @@ pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
             }
         }
         Operation::VectorExtension => match driver {
-            Driver::Postgres => ddl.sql("create extension if not exists vector".into()),
-            Driver::MySql | Driver::MariaDb | Driver::Sqlite => {
+            SqlDialect::Postgres => ddl.sql("create extension if not exists vector".into()),
+            SqlDialect::MySql | SqlDialect::MariaDb | SqlDialect::Sqlite => {
                 return Err(crate::error::fail("the vector extension is a PostgreSQL extension"));
             }
         },
@@ -73,7 +73,7 @@ pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
 }
 
 struct Ddl {
-    driver: Driver,
+    driver: SqlDialect,
     steps: Vec<Step>,
 }
 
@@ -145,7 +145,7 @@ impl Ddl {
             }
         }
         // MySQL and MariaDB write the comment into `create table`...
-        if self.driver == Driver::Postgres
+        if self.driver == SqlDialect::Postgres
             && let Some(comment) = &options.comment
         {
             self.table_comment(blueprint, comment)?;
@@ -161,7 +161,7 @@ impl Ddl {
                 "`temporary`, `engine`, `charset`, and `collation` apply only to `create`",
             ));
         }
-        if self.driver == Driver::Sqlite && needs_rebuild(blueprint) {
+        if self.driver == SqlDialect::Sqlite && needs_rebuild(blueprint) {
             return self.rebuild(blueprint);
         }
 
@@ -196,18 +196,18 @@ impl Ddl {
             if let Some(value) = column.starting_value {
                 let table = self.table(&blueprint.table);
                 match self.driver {
-                    Driver::Postgres => {
+                    SqlDialect::Postgres => {
                         let sequence = sequence(self.driver, &blueprint.table, &column.name);
                         self.sql(format!("alter sequence {sequence} restart with {value}"));
                     }
-                    Driver::MySql | Driver::MariaDb => {
+                    SqlDialect::MySql | SqlDialect::MariaDb => {
                         self.sql(format!("alter table {table} auto_increment = {value}"))
                     }
-                    Driver::Sqlite => {}
+                    SqlDialect::Sqlite => {}
                 }
             }
             // A changed column's definition replaces the old one whole, including its comment...
-            if self.driver == Driver::Postgres && (column.comment.is_some() || column.change) {
+            if self.driver == SqlDialect::Postgres && (column.comment.is_some() || column.change) {
                 let comment = match &column.comment {
                     Some(comment) => self.text(comment)?,
                     None => "null".into(),
@@ -235,7 +235,7 @@ impl Ddl {
                 self.sql(sql);
             }
             Command::DropColumns(drop) => match self.driver {
-                Driver::Postgres | Driver::MySql | Driver::MariaDb => {
+                SqlDialect::Postgres | SqlDialect::MySql | SqlDialect::MariaDb => {
                     let keyword = if self.is_mysql() { "drop" } else { "drop column" };
                     let drops: Vec<String> = drop
                         .columns
@@ -246,7 +246,7 @@ impl Ddl {
                     self.push_algorithm(&mut sql, drop.instant, drop.lock);
                     self.sql(sql);
                 }
-                Driver::Sqlite => self.steps.push(Step::Sqlite(Task::DropColumns {
+                SqlDialect::Sqlite => self.steps.push(Step::Sqlite(Task::DropColumns {
                     table: blueprint.table.clone(),
                     columns: drop.columns.clone(),
                 })),
@@ -260,22 +260,22 @@ impl Ddl {
                 self.sql(sql);
             }
             Command::DropPrimary => match self.driver {
-                Driver::Postgres => {
+                SqlDialect::Postgres => {
                     let name = self.quote(&format!("{}_pkey", blueprint.table.name));
                     self.sql(format!("alter table {table} drop constraint {name}"));
                 }
-                Driver::MySql | Driver::MariaDb => self.sql(format!("alter table {table} drop primary key")),
-                Driver::Sqlite => unreachable!("SQLite rebuilds the table to drop its primary key"),
+                SqlDialect::MySql | SqlDialect::MariaDb => self.sql(format!("alter table {table} drop primary key")),
+                SqlDialect::Sqlite => unreachable!("SQLite rebuilds the table to drop its primary key"),
             },
             Command::DropIndex { kind, name } => {
                 let sql = match (self.driver, kind) {
-                    (Driver::Postgres, IndexKind::Unique) => {
+                    (SqlDialect::Postgres, IndexKind::Unique) => {
                         format!("alter table {table} drop constraint {}", self.quote(name))
                     }
-                    (Driver::MySql | Driver::MariaDb, _) => {
+                    (SqlDialect::MySql | SqlDialect::MariaDb, _) => {
                         format!("alter table {table} drop index {}", self.quote(name))
                     }
-                    (Driver::Postgres | Driver::Sqlite, _) => {
+                    (SqlDialect::Postgres | SqlDialect::Sqlite, _) => {
                         format!("drop index {}", self.index_in_schema(&blueprint.table, name))
                     }
                 };
@@ -283,26 +283,26 @@ impl Ddl {
             }
             Command::DropForeign(name) => {
                 let sql = match self.driver {
-                    Driver::Postgres => format!("alter table {table} drop constraint {}", self.quote(name)),
-                    Driver::MySql | Driver::MariaDb => {
+                    SqlDialect::Postgres => format!("alter table {table} drop constraint {}", self.quote(name)),
+                    SqlDialect::MySql | SqlDialect::MariaDb => {
                         format!("alter table {table} drop foreign key {}", self.quote(name))
                     }
-                    Driver::Sqlite => unreachable!("SQLite rebuilds the table to drop a foreign key"),
+                    SqlDialect::Sqlite => unreachable!("SQLite rebuilds the table to drop a foreign key"),
                 };
                 self.sql(sql);
             }
             Command::DropCheck(name) => {
                 let sql = match self.driver {
-                    Driver::MySql => format!("alter table {table} drop check {}", self.quote(name)),
-                    Driver::Postgres | Driver::MariaDb => {
+                    SqlDialect::MySql => format!("alter table {table} drop check {}", self.quote(name)),
+                    SqlDialect::Postgres | SqlDialect::MariaDb => {
                         format!("alter table {table} drop constraint {}", self.quote(name))
                     }
-                    Driver::Sqlite => unreachable!("SQLite rebuilds the table to drop a check"),
+                    SqlDialect::Sqlite => unreachable!("SQLite rebuilds the table to drop a check"),
                 };
                 self.sql(sql);
             }
             Command::RenameIndex { from, to } => match self.driver {
-                Driver::Postgres => {
+                SqlDialect::Postgres => {
                     let sql = format!(
                         "alter index {} rename to {}",
                         self.index_in_schema(&blueprint.table, from),
@@ -310,7 +310,7 @@ impl Ddl {
                     );
                     self.sql(sql);
                 }
-                Driver::MySql | Driver::MariaDb => {
+                SqlDialect::MySql | SqlDialect::MariaDb => {
                     let sql = format!(
                         "alter table {table} rename index {} to {}",
                         self.quote(from),
@@ -318,7 +318,7 @@ impl Ddl {
                     );
                     self.sql(sql);
                 }
-                Driver::Sqlite => self.steps.push(Step::Sqlite(Task::RenameIndex {
+                SqlDialect::Sqlite => self.steps.push(Step::Sqlite(Task::RenameIndex {
                     table: blueprint.table.clone(),
                     from: from.clone(),
                     to: to.clone(),
@@ -376,12 +376,12 @@ impl Ddl {
     fn change_column(&mut self, blueprint: &Blueprint, column: &ColumnDefinition) -> Result<()> {
         let table = self.table(&blueprint.table);
         match self.driver {
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 let mut sql = format!("alter table {table} modify {}", self.column(column)?);
                 self.push_algorithm(&mut sql, column.instant, column.lock);
                 self.sql(sql);
             }
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 if matches!(column.value, Some(ColumnValue::Stored(_) | ColumnValue::Virtual(_))) {
                     return Err(crate::error::fail(format!(
                         "PostgreSQL can't change column `{}` into a generated column",
@@ -434,7 +434,7 @@ impl Ddl {
                     self.sql(format!("alter sequence {sequence} as bigint"));
                 }
             }
-            Driver::Sqlite => unreachable!("SQLite rebuilds the table to change a column"),
+            SqlDialect::Sqlite => unreachable!("SQLite rebuilds the table to change a column"),
         }
 
         Ok(())
@@ -451,7 +451,7 @@ impl Ddl {
 
     fn add_primary(&mut self, blueprint: &Blueprint, columns: &[String]) {
         match self.driver {
-            Driver::Postgres | Driver::MySql | Driver::MariaDb => {
+            SqlDialect::Postgres | SqlDialect::MySql | SqlDialect::MariaDb => {
                 let sql = format!(
                     "alter table {} add primary key ({})",
                     self.table(&blueprint.table),
@@ -459,7 +459,7 @@ impl Ddl {
                 );
                 self.sql(sql);
             }
-            Driver::Sqlite => unreachable!("SQLite rebuilds the table to add a primary key"),
+            SqlDialect::Sqlite => unreachable!("SQLite rebuilds the table to add a primary key"),
         }
     }
 
@@ -506,22 +506,22 @@ impl Ddl {
         };
         let mut sql = match (self.driver, index.kind) {
             (_, IndexKind::Primary) => unreachable!("primary keys aren't indexes here"),
-            (Driver::Postgres, IndexKind::Unique) if index.online => {
+            (SqlDialect::Postgres, IndexKind::Unique) if index.online => {
                 self.sql(format!(
                     "create unique index concurrently {quoted} on {table} ({columns})"
                 ));
                 format!("alter table {table} add constraint {quoted} unique using index {quoted}")
             }
-            (Driver::Postgres, IndexKind::Unique) => {
+            (SqlDialect::Postgres, IndexKind::Unique) => {
                 format!("alter table {table} add constraint {quoted} unique ({columns})")
             }
-            (Driver::Postgres, IndexKind::Index) => {
+            (SqlDialect::Postgres, IndexKind::Index) => {
                 let using = algorithm
                     .map(|algorithm| format!("using {algorithm} "))
                     .unwrap_or_default();
                 format!("create index {concurrently}{quoted} on {table} {using}({columns})")
             }
-            (Driver::Postgres, IndexKind::FullText) => {
+            (SqlDialect::Postgres, IndexKind::FullText) => {
                 let language = search_language(index.language.as_deref())?;
                 let vectors: Vec<String> = index
                     .columns
@@ -533,32 +533,32 @@ impl Ddl {
                     vectors.join(" || ")
                 )
             }
-            (Driver::Postgres, IndexKind::Spatial) => {
+            (SqlDialect::Postgres, IndexKind::Spatial) => {
                 format!("create index {concurrently}{quoted} on {table} using gist ({columns})")
             }
-            (Driver::Postgres, IndexKind::Vector) => {
+            (SqlDialect::Postgres, IndexKind::Vector) => {
                 format!("create index {concurrently}{quoted} on {table} using hnsw ({columns} vector_cosine_ops)")
             }
-            (Driver::MySql | Driver::MariaDb, IndexKind::Unique) => {
+            (SqlDialect::MySql | SqlDialect::MariaDb, IndexKind::Unique) => {
                 format!("alter table {table} add unique {quoted}({columns})")
             }
-            (Driver::MySql | Driver::MariaDb, IndexKind::Index) => {
+            (SqlDialect::MySql | SqlDialect::MariaDb, IndexKind::Index) => {
                 let using = algorithm
                     .map(|algorithm| format!(" using {algorithm}"))
                     .unwrap_or_default();
                 format!("alter table {table} add index {quoted}({columns}){using}")
             }
-            (Driver::MySql | Driver::MariaDb, IndexKind::FullText) => {
+            (SqlDialect::MySql | SqlDialect::MariaDb, IndexKind::FullText) => {
                 format!("alter table {table} add fulltext {quoted}({columns})")
             }
-            (Driver::MySql | Driver::MariaDb, IndexKind::Spatial) => {
+            (SqlDialect::MySql | SqlDialect::MariaDb, IndexKind::Spatial) => {
                 format!("alter table {table} add spatial index {quoted}({columns})")
             }
-            (Driver::MariaDb, IndexKind::Vector) => {
+            (SqlDialect::MariaDb, IndexKind::Vector) => {
                 format!("alter table {table} add vector index {quoted}({columns}) distance=cosine")
             }
-            (Driver::MySql | Driver::Sqlite, IndexKind::Vector) => return Err(vector_error()),
-            (Driver::Sqlite, IndexKind::Unique | IndexKind::Index) => {
+            (SqlDialect::MySql | SqlDialect::Sqlite, IndexKind::Vector) => return Err(vector_error()),
+            (SqlDialect::Sqlite, IndexKind::Unique | IndexKind::Index) => {
                 let unique = if index.kind == IndexKind::Unique { "unique " } else { "" };
                 format!(
                     "create {unique}index {} on {} ({columns})",
@@ -566,12 +566,12 @@ impl Ddl {
                     self.quote(&blueprint.table.name)
                 )
             }
-            (Driver::Sqlite, IndexKind::FullText) => {
+            (SqlDialect::Sqlite, IndexKind::FullText) => {
                 return Err(crate::error::fail(
                     "full-text indexes run on PostgreSQL, MySQL, and MariaDB, not SQLite",
                 ));
             }
-            (Driver::Sqlite, IndexKind::Spatial) => {
+            (SqlDialect::Sqlite, IndexKind::Spatial) => {
                 return Err(crate::error::fail("spatial indexes don't run on SQLite"));
             }
         };
@@ -600,7 +600,7 @@ impl Ddl {
             let _ = write!(sql, " on update {}", action.sql());
         }
         match (self.driver, foreign.deferral) {
-            (Driver::MySql | Driver::MariaDb, _) | (_, None) => {}
+            (SqlDialect::MySql | SqlDialect::MariaDb, _) | (_, None) => {}
             (_, Some(Deferral::Deferrable)) => sql.push_str(" deferrable"),
             (_, Some(Deferral::InitiallyDeferred)) => sql.push_str(" deferrable initially deferred"),
         }
@@ -619,15 +619,15 @@ impl Ddl {
     fn table_comment(&mut self, blueprint: &Blueprint, comment: &str) -> Result<()> {
         let table = self.table(&blueprint.table);
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 let sql = format!("comment on table {table} is {}", self.text(comment)?);
                 self.sql(sql);
             }
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 let sql = format!("alter table {table} comment = {}", self.text(comment)?);
                 self.sql(sql);
             }
-            Driver::Sqlite => {}
+            SqlDialect::Sqlite => {}
         }
 
         Ok(())
@@ -655,7 +655,7 @@ impl Ddl {
         let mut sql = format!("{} {}", self.quote(&column.name), self.column_type(column)?);
 
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 if let Some(collation) = &column.collation {
                     let _ = write!(sql, " collate {}", self.quote(collation));
                 }
@@ -667,7 +667,7 @@ impl Ddl {
                     sql.push_str(" primary key");
                 }
             }
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 if let Some(charset) = &column.charset {
                     let _ = write!(sql, " character set {}", sql_name(charset)?);
                 }
@@ -703,7 +703,7 @@ impl Ddl {
                     None => {}
                 }
             }
-            Driver::Sqlite => {
+            SqlDialect::Sqlite => {
                 if auto_increment {
                     sql.push_str(" primary key autoincrement");
                 }
@@ -757,7 +757,7 @@ impl Ddl {
                 | Type::Geometry
                 | Type::Geography
         );
-        let expression_only = self.driver == Driver::MySql && text_like;
+        let expression_only = self.driver == SqlDialect::MySql && text_like;
         // MariaDB keeps a literal default as the column's value, except on text-like columns...
         let sql = self.fragment(Fragment::Expr(expr), !literal || text_like)?;
 
@@ -777,7 +777,7 @@ impl Ddl {
             ))
         };
         let sql = match self.driver {
-            Driver::Postgres => match &column.kind {
+            SqlDialect::Postgres => match &column.kind {
                 Type::Char(length) => format!("char({length})"),
                 Type::String(length) => format!("varchar({length})"),
                 Type::Text(_) => "text".into(),
@@ -831,7 +831,7 @@ impl Ddl {
                 Type::Vector(dimensions) => format!("vector({dimensions})"),
                 Type::Raw(definition) => definition.as_str().into(),
             },
-            Driver::MySql | Driver::MariaDb => match &column.kind {
+            SqlDialect::MySql | SqlDialect::MariaDb => match &column.kind {
                 Type::Char(length) => format!("char({length})"),
                 Type::String(length) => format!("varchar({length})"),
                 Type::Text(size) => match size {
@@ -882,19 +882,19 @@ impl Ddl {
                     length: Some(length),
                     fixed,
                 } => format!("{}binary({length})", if *fixed { "" } else { "var" }),
-                Type::Uuid if self.driver == Driver::MariaDb => "uuid".into(),
+                Type::Uuid if self.driver == SqlDialect::MariaDb => "uuid".into(),
                 Type::Uuid => "char(36)".into(),
                 Type::Ulid => "char(26)".into(),
                 Type::IpAddress => "varchar(45)".into(),
                 Type::MacAddress => "varchar(17)".into(),
                 Type::Geometry => "geometry".into(),
-                Type::Geography if self.driver == Driver::MariaDb => "geometry ref_system_id=4326".into(),
+                Type::Geography if self.driver == SqlDialect::MariaDb => "geometry ref_system_id=4326".into(),
                 Type::Geography => "geometry srid 4326".into(),
-                Type::Vector(dimensions) if self.driver == Driver::MariaDb => format!("vector({dimensions})"),
+                Type::Vector(dimensions) if self.driver == SqlDialect::MariaDb => format!("vector({dimensions})"),
                 Type::Vector(_) => return Err(vector_error()),
                 Type::Raw(definition) => definition.as_str().into(),
             },
-            Driver::Sqlite => match &column.kind {
+            SqlDialect::Sqlite => match &column.kind {
                 Type::Char(_) | Type::String(_) | Type::Uuid | Type::Ulid | Type::IpAddress | Type::MacAddress => {
                     "varchar".into()
                 }
@@ -932,12 +932,12 @@ impl Ddl {
     /// quoted string.
     fn text(&self, text: &str) -> Result<String> {
         match self.driver {
-            Driver::MySql | Driver::MariaDb => quoted(text).ok_or_else(|| {
+            SqlDialect::MySql | SqlDialect::MariaDb => quoted(text).ok_or_else(|| {
                 crate::error::fail(format!(
                     "MySQL and MariaDB comments and enumeration values can't contain `\\` or NUL, as in `{text}`"
                 ))
             }),
-            Driver::Postgres | Driver::Sqlite => Ok(escape(self.driver, Literal::from(text))?.as_str().to_owned()),
+            SqlDialect::Postgres | SqlDialect::Sqlite => Ok(escape(self.driver.driver(), Literal::from(text))?.as_str().to_owned()),
         }
     }
 
@@ -952,7 +952,7 @@ impl Ddl {
             error: None,
             expression,
         };
-        let sql = render(self.driver, fragment, &mut literals)?;
+        let sql = render(self.driver.driver(), fragment, &mut literals)?;
         match literals.error {
             Some(error) => Err(error),
             None => Ok(sql),
@@ -960,16 +960,16 @@ impl Ddl {
     }
 
     fn quote(&self, name: &str) -> String {
-        quote(self.driver, name)
+        quote(self.driver.driver(), name)
     }
 
     fn table(&self, table: &TableName) -> String {
-        table.quoted(self.driver)
+        table.quoted(self.driver.driver())
     }
 
     /// An index's name, qualified with its table's schema, where PostgreSQL and SQLite look for it.
     fn index_in_schema(&self, table: &TableName, name: &str) -> String {
-        table.in_schema(self.driver, name)
+        table.in_schema(self.driver.driver(), name)
     }
 
     fn columns(&self, columns: &[String]) -> String {
@@ -981,7 +981,7 @@ impl Ddl {
     }
 
     const fn is_mysql(&self) -> bool {
-        matches!(self.driver, Driver::MySql | Driver::MariaDb)
+        matches!(self.driver, SqlDialect::MySql | SqlDialect::MariaDb)
     }
 }
 
@@ -992,9 +992,9 @@ struct Literals {
 }
 
 impl Parameters for Literals {
-    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) {
+    fn write(&mut self, driver: SqlDialect, sql: &mut String, value: Value<'static>) {
         let written = literal(value).and_then(|literal| match (driver, literal) {
-            (Driver::MariaDb, Literal::Text(text)) if self.expression => expression_text(&text),
+            (SqlDialect::MariaDb, Literal::Text(text)) if self.expression => expression_text(&text),
             (_, Literal::Integer(value)) if !self.expression => Ok(value.to_string()),
             (_, Literal::Float(value)) if !self.expression && value.is_finite() => Ok(value.to_string()),
             (_, literal) => Ok(escape(driver, literal)?.as_str().to_owned()),
@@ -1049,13 +1049,13 @@ fn literal(value: Value<'static>) -> Result<Literal<'static>> {
     })
 }
 
-fn current_timestamp(driver: Driver, kind: &Type) -> String {
+fn current_timestamp(driver: SqlDialect, kind: &Type) -> String {
     match (driver, kind) {
-        (Driver::MySql | Driver::MariaDb, Type::Date) => "(curdate())".into(),
-        (Driver::MySql | Driver::MariaDb, Type::Time { .. }) => "(curtime())".into(),
+        (SqlDialect::MySql | SqlDialect::MariaDb, Type::Date) => "(curdate())".into(),
+        (SqlDialect::MySql | SqlDialect::MariaDb, Type::Time { .. }) => "(curtime())".into(),
         (_, Type::Date) => "current_date".into(),
         (_, Type::Time { .. }) => "current_time".into(),
-        (Driver::MySql | Driver::MariaDb, Type::DateTime { precision } | Type::Timestamp { precision, .. })
+        (SqlDialect::MySql | SqlDialect::MariaDb, Type::DateTime { precision } | Type::Timestamp { precision, .. })
             if *precision > 0 =>
         {
             format!("current_timestamp({precision})")
@@ -1065,7 +1065,7 @@ fn current_timestamp(driver: Driver, kind: &Type) -> String {
 }
 
 /// The sequence PostgreSQL creates for a serial column, in its table's schema.
-fn sequence(driver: Driver, table: &TableName, column: &str) -> String {
+fn sequence(driver: SqlDialect, table: &TableName, column: &str) -> String {
     table.in_schema(driver, &format!("{}_{column}_seq", table.name))
 }
 
