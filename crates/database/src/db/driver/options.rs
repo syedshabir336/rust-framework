@@ -56,7 +56,9 @@ impl DriverOptions {
                 #[cfg(feature = "database-mysql")]
                 Some("mariadb") => Some(Driver::MariaDb),
                 #[cfg(feature = "database-sqlite")]
-                Some("sqlite") => Some(Driver::Sqlite),\n                #[cfg(feature = "database-turso")]\n                Some("libsql") => Some(Driver::Turso),
+                Some("sqlite") => Some(Driver::Sqlite),
+                #[cfg(feature = "database-turso")]
+                Some("libsql") => Some(Driver::Turso),
                 _ => None,
             },
             _ => None,
@@ -119,12 +121,6 @@ impl DriverOptions {
             }
             #[cfg(feature = "database-turso")]
             Driver::Turso => Ok(Self::Turso(resolve_turso_options(source, host)?)),
-            #[cfg(not(any(
-                feature = "database-postgres",
-                feature = "database-mysql",
-                feature = "database-sqlite",
-                feature = "database-turso"
-            )))]
             _ => Err(crate::error::fail("database connection uses a disabled driver")),
         }
     }
