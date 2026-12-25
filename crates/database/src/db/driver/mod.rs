@@ -292,6 +292,8 @@ pub(crate) enum DriverConn {
     MySql(mysql::MySqlConn),
     #[cfg(feature = "database-sqlite")]
     Sqlite(sqlite::SqliteConn),
+    #[cfg(feature = "database-turso")]
+    Turso(turso::TursoConn),
 }
 
 impl DriverConn {
@@ -317,6 +319,10 @@ impl DriverConn {
                 DriverOptions::Sqlite(options) => {
                     sqlite::SqliteConn::connect(options, deadline).await.map(Self::Sqlite)
                 }
+                #[cfg(feature = "database-turso")]
+                DriverOptions::Turso(options) => {
+                    turso::TursoConn::connect(options, deadline).await.map(Self::Turso)
+                }
             }
         })
     }
@@ -325,6 +331,8 @@ impl DriverConn {
         match self {
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(conn) => conn.is_read_only(),
+            #[cfg(feature = "database-turso")]
+            Self::Turso(_) => false,
             #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
             _ => false,
         }
@@ -338,6 +346,8 @@ impl DriverConn {
             Self::MySql(conn) => conn.is_closed(),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(conn) => conn.is_closed(),
+            #[cfg(feature = "database-turso")]
+            Self::Turso(_) => false,
         }
     }
 
@@ -350,6 +360,8 @@ impl DriverConn {
                 Self::MySql(conn) => conn.ping().await,
                 #[cfg(feature = "database-sqlite")]
                 Self::Sqlite(conn) => conn.ping().await,
+                #[cfg(feature = "database-turso")]
+                Self::Turso(conn) => conn.ping().await,
             }
         })
     }
@@ -368,6 +380,8 @@ impl DriverConn {
                 Self::MySql(conn) => conn.transaction_active().await,
                 #[cfg(feature = "database-sqlite")]
                 Self::Sqlite(conn) => Ok(!conn.is_autocommit().await?),
+                #[cfg(feature = "database-turso")]
+                Self::Turso(conn) => Ok(!conn.is_autocommit()),
             }
         })
     }
@@ -381,6 +395,8 @@ impl DriverConn {
                 Self::MySql(conn) => conn.close().await,
                 #[cfg(feature = "database-sqlite")]
                 Self::Sqlite(conn) => conn.close().await,
+                #[cfg(feature = "database-turso")]
+                Self::Turso(_conn) => {},
             }
         })
     }
@@ -398,6 +414,8 @@ impl DriverConn {
                 conn.close_blocking();
                 None
             }
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => Some(Self::Turso(conn)),
         }
     }
 
@@ -410,6 +428,8 @@ impl DriverConn {
                 Self::MySql(conn) => conn.execute_simple(sql).await,
                 #[cfg(feature = "database-sqlite")]
                 Self::Sqlite(conn) => conn.execute_simple(sql).await,
+                #[cfg(feature = "database-turso")]
+                Self::Turso(conn) => conn.execute_simple(sql).await,
             }
         })
     }
@@ -439,6 +459,8 @@ impl DriverConn {
                 .query_all(sql, params, time_precision, persistent)
                 .await
                 .map(|rows| rows.into_iter().map(DriverRow::Sqlite).collect()),
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => conn.query_all(sql, params, time_precision).await.map(|rows| rows.into_iter().map(|row| TursoRow::try_from(row).map(DriverRow::Turso)).collect::<Result<Vec<_>, _>>()),
         }
     }
 
@@ -467,6 +489,8 @@ impl DriverConn {
                 .query_one(sql, params, time_precision, persistent)
                 .await
                 .map(|row| row.map(DriverRow::Sqlite)),
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => conn.query_one(sql, params, time_precision).await.and_then(|row| row.map(|row| TursoRow::try_from(row).map(DriverRow::Turso)).transpose()),
         }
     }
 
@@ -489,6 +513,8 @@ impl DriverConn {
             Self::MySql(conn) => conn.execute(sql, params, time_precision, persistent).await,
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(conn) => conn.execute(sql, params, time_precision, persistent).await,
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => conn.execute(sql, params, time_precision).await,
         }
     }
 
@@ -517,6 +543,8 @@ impl DriverConn {
                 .returning(sql, params, time_precision, limit)
                 .await
                 .map(|(rows, modified)| (rows.into_iter().map(DriverRow::Sqlite).collect(), modified)),
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => conn.query_all(sql, params, time_precision).await.and_then(|rows| Ok((rows.into_iter().take(limit).map(|row| TursoRow::try_from(row).map(DriverRow::Turso)).collect::<Result<Vec<_>, _>>()?, true))),
         }
     }
 
@@ -550,6 +578,8 @@ impl DriverConn {
                     .map(|(rows, res)| (rows.into_iter().map(DriverRow::Sqlite).collect(), res))
                     .collect()
             }),
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => conn.query_all(sql, params, time_precision).await.map(|rows| vec![(rows.into_iter().filter_map(|row| TursoRow::try_from(row).ok().map(DriverRow::Turso)).collect(), DriverResult::default())]),
         }
     }
 
@@ -568,6 +598,8 @@ impl DriverConn {
             Self::MySql(conn) => conn.column_names(sql).await,
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(conn) => conn.column_names(sql).await,
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => conn.query_one(sql, params, time_precision).await.map(|row| row.map(|row| (0..row.column_count()).map(|index| row.column_name(index).unwrap_or("").to_owned()).collect()).unwrap_or_default()),
         }
     }
 
@@ -586,6 +618,12 @@ impl DriverConn {
             Self::MySql(conn) => conn.query_stream(sql, params, time_precision).await,
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(conn) => conn.query_stream(sql, params, time_precision).await,
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => {
+                let rows = conn.query_all(sql, params, time_precision).await?;
+                let decoded = rows.into_iter().map(|row| TursoRow::try_from(row).map(DriverRow::Turso));
+                Ok(Box::pin(futures_util::stream::iter(decoded)) as BoxStream<'a, Result<DriverRow, DatabaseError>>)
+            },
         }
     }
 }
