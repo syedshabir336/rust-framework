@@ -1766,7 +1766,7 @@ impl Compiler<'_> {
             if !matches!(self.driver, SqlDialect::Postgres | SqlDialect::Sqlite) {
                 return Err(crate::error::fail(format!(
                     "{} can't return an updated row",
-                    self.driver
+                    self.driver.driver()
                 )));
             }
             self.returning_columns(&query.columns);
@@ -1815,7 +1815,7 @@ impl Compiler<'_> {
                 "`{statement}` needs a table, not a subquery, a union, or raw SQL"
             )));
         };
-        self.sql.push_str(&name.quoted(self.driver));
+        self.sql.push_str(&name.quoted(self.driver.driver()));
         if let Some(table_alias) = table_alias.as_ref().filter(|_| alias) {
             self.sql.push_str(" as ");
             self.identifier(table_alias);
