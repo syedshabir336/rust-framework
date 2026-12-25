@@ -1,0 +1,40 @@
+name: Database feature checks
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/database/**"
+      - "crates/core/**"
+      - ".github/workflows/database-feature-checks.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/database/**"
+      - "crates/core/**"
+      - ".github/workflows/database-feature-checks.yml"
+
+jobs:
+  compile:
+    name: Compile ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Turso only (no SQLite)
+            features: database-turso
+          - name: SQLite only
+            features: database-sqlite
+          - name: Turso and SQLite
+            features: database-turso,database-sqlite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check feature combination
+        run: cargo check --locked --no-default-features --features "${{ matrix.features }}"
