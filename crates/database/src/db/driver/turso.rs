@@ -57,6 +57,27 @@ impl TursoConn {
         Ok(())
     }
 
+    /// Start a libSQL transaction. The caller owns the returned transaction and must
+    /// commit or roll it back before issuing further operations on this adapter connection.
+    pub(crate) async fn begin_transaction(&self) -> Result<libsql::Transaction, DatabaseError> {
+        self.connection.transaction().await.map_err(map_error)
+    }
+
+    /// Whether the underlying connection is currently in autocommit mode.
+    pub(crate) fn is_autocommit(&self) -> bool {
+        self.connection.is_autocommit()
+    }
+
+    /// Number of rows changed by the most recent statement on this connection.
+    pub(crate) fn changes(&self) -> u64 {
+        self.connection.changes()
+    }
+
+    /// Last inserted row identifier reported by libSQL.
+    pub(crate) fn last_insert_rowid(&self) -> i64 {
+        self.connection.last_insert_rowid()
+    }
+
     /// Execute a statement without bound parameters.
     pub(crate) async fn execute_simple(
         &self,
