@@ -86,7 +86,7 @@ impl TursoConn {
         let rows_affected = self.connection.execute(sql, ()).await.map_err(map_error)?;
         Ok(super::DriverResult {
             rows_affected,
-            last_insert_id: None,
+            last_insert_id: Some(super::LastInsertId::Signed(self.last_insert_rowid())),
         })
     }
 
@@ -101,7 +101,7 @@ impl TursoConn {
         let rows_affected = self.connection.execute(sql, encoded).await.map_err(map_error)?;
         Ok(super::DriverResult {
             rows_affected,
-            last_insert_id: None,
+            last_insert_id: Some(super::LastInsertId::Signed(self.last_insert_rowid())),
         })
     }
 
