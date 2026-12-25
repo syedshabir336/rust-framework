@@ -337,6 +337,8 @@ enum Database {
     MySql(MySqlOptions, bool, String),
     #[cfg(feature = "database-sqlite")]
     Sqlite(SqliteOptions, std::path::PathBuf),
+    #[cfg(feature = "database-turso")]
+    Turso,
 }
 
 impl Database {
@@ -381,6 +383,8 @@ impl Database {
             Self::MySql(_, _, name) => format!("mysql:{name}"),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(_, path) => format!("sqlite:{}", path.display()),
+            #[cfg(feature = "database-turso")]
+            Self::Turso => "turso".into(),
         };
         format!("{:016x}", fnv1a(identity.bytes()))
     }
@@ -401,6 +405,8 @@ impl Database {
             Self::MySql(_, _, name) => Some(name.len()),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(..) => None,
+            #[cfg(feature = "database-turso")]
+            Self::Turso => None,
         };
         let Some(room) = name.map(|name| 63_usize.saturating_sub(name + 1 + 4)) else {
             return prefix;
@@ -431,6 +437,8 @@ impl Database {
                     Source::MySql(opts)
                 }
             }
+            #[cfg(feature = "database-turso")]
+            Self::Turso => unreachable!("Turso does not create isolated refresh databases"),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(options, path) => {
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy();
