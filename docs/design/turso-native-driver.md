@@ -108,3 +108,35 @@ behind the new feature so existing feature combinations remain unaffected.
   framework's `transaction_active` contract?
 - Can query streams safely own their row/connection lifetimes under the
   framework's existing cursor API?
+
+
+## Verified libsql API notes (0.10.0)
+
+The current docs.rs release is `libsql 0.10.0`. Its documented API provides
+`Builder::new_remote(url, auth_token).build().await` for remote HTTP databases,
+and `Builder::new_local(path).build().await` for local databases. A database
+then creates a connection with `connect()`. The dependency should use
+`default-features = false` and explicitly select the required `remote` and/or
+`core` capabilities; do not enable embedded-replica/sync features unless the
+framework intentionally supports those modes.
+
+The public connection API documents:
+
+- `execute(sql, params)` returning the changed-row count;
+- `query(sql, params)` returning `Rows`, with asynchronous `next()`;
+- `execute_batch` and `execute_transactional_batch`;
+- `transaction()` / `transaction_with_behavior()`;
+- `is_autocommit()`, `changes()`, and `total_changes()`.
+
+The row API exposes `column_count`, `column_name`, `column_type`, and
+`get_value`. The owned libsql value enum is deliberately small:
+`Null`, `Integer(i64)`, `Real(f64)`, `Text(String)`, and
+`Blob(Vec<u8>)`. Framework-specific values such as decimals, UUIDs, JSON,
+dates, timestamps, unsigned integers, and vectors therefore need explicit,
+documented SQLite-compatible encodings and round-trip tests; they must not be
+silently coerced.
+
+These API notes do not establish that every framework operation is already
+supported. In particular, verify statement/row ownership and `Send`
+requirements against the framework's boxed cursor stream before implementing
+the stream adapter.
