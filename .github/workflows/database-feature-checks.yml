@@ -1,6 +1,7 @@
 name: Database feature checks
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - "**"
