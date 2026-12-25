@@ -147,6 +147,8 @@ macro_rules! dispatch_row {
             DriverRow::MySql($inner) => $body,
             #[cfg(feature = "database-sqlite")]
             DriverRow::Sqlite($inner) => $body,
+            #[cfg(feature = "database-turso")]
+            DriverRow::Turso($inner) => $body,
         }
     };
 }
@@ -391,6 +393,8 @@ impl Decode for crate::db::Vector {
             DriverRow::MySql(row) => Ok(row.decode_vector(index)?.into()),
             #[cfg(feature = "database-sqlite")]
             DriverRow::Sqlite(_) => Err(crate::error::fail("SQLite has no vector columns")),
+            #[cfg(feature = "database-turso")]
+            DriverRow::Turso(_) => Err(crate::error::fail("Turso has no vector columns")),
         }
     }
 }
