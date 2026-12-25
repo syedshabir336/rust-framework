@@ -57,3 +57,54 @@ as a SQLite alias or routed through `rusqlite`.
 
 This is a design/acceptance document, not an implementation claim. The feature
 must remain unavailable until the driver and tests are complete.
+
+
+## Repository integration map
+
+The current driver abstraction is centralized in these files. Keep each change
+behind the new feature so existing feature combinations remain unaffected.
+
+| Area | Integration point |
+| --- | --- |
+| Core public configuration | `crates/core/src/config/database.rs`: `Source`, typed options, and feature-gated exports |
+| Driver selection and URL parsing | `crates/database/src/db/driver/options.rs`: `DriverOptions::detect_driver`, `resolve`, `driver`, `same_backend`, `login`, and endpoint diagnostics |
+| Connection and row dispatch | `crates/database/src/db/driver/mod.rs`: `DriverConn`, `DriverRow`, and every dispatch method |
+| Backend implementation | New `crates/database/src/db/driver/turso.rs` |
+| Database crate features/dependencies | `crates/database/Cargo.toml` |
+| Core feature propagation | `crates/core/Cargo.toml` |
+| Public feature propagation | Root `Cargo.toml`, plus any intermediate crate manifests that expose database drivers |
+| Public exports and docs | Existing database config re-exports and database guide |
+
+## Implementation sequence
+
+1. **Confirm the libsql API and MSRV/features.** Select a pinned compatible
+   `libsql` release and verify the async builder, remote URL/token handling,
+   local database mode, transaction API, row metadata, and value types before
+   designing adapters around them.
+2. **Land configuration and parsing.** Add the feature-gated Turso options and
+   `Source` variant, URL parsing, secret-safe Debug output, and parser tests.
+   At this stage, do not expose the feature as usable until the driver exists.
+3. **Land the connection/row adapter.** Implement the full internal dispatch
+   contract and exhaustive parameter/row conversions, with explicit errors
+   for unsupported types or operations.
+4. **Propagate the feature.** Wire `database-turso` through each crate that
+   exposes database driver features, then compile the minimal and combined
+   feature matrices.
+5. **Prove behavior.** Add local integration tests first, then opt-in remote
+   tests using environment-provided credentials. Exercise CRUD, transactions,
+   migrations, streaming, timeouts, and secret redaction.
+6. **Enable it in the application.** Only after the framework feature passes
+   the checks above should the app dependency enable `database-turso`.
+
+## Important contract questions to settle before implementation
+
+- Does the selected libsql version support all required async operations
+  without introducing a blocking runtime boundary?
+- Can remote and local connections share one pool abstraction, or do they
+  require distinct connection builders?
+- Which framework values have a lossless libsql representation, and which
+  need a documented encoding or a deliberate unsupported-type error?
+- Does the libsql transaction API expose enough state to implement the
+  framework's `transaction_active` contract?
+- Can query streams safely own their row/connection lifetimes under the
+  framework's existing cursor API?
