@@ -201,6 +201,32 @@ impl DriverOptions {
 ///
 /// Credentials are supplied separately through `TursoOptions::auth_token`; accepting credentials,
 /// query parameters, or fragments in the URL would create ambiguous and potentially leaky config.
+/// Resolve typed Turso options and reject endpoint overrides the remote protocol cannot honor.
+///
+/// This deliberately remains separate from `DriverOptions::detect_driver` until the physical
+/// Turso adapter is available: a configuration must not be advertised as connectable prematurely.
+#[cfg(feature = "database-turso")]
+pub(crate) fn resolve_turso_options(
+    source: &Source,
+    host: Option<&str>,
+) -> Result<crate::config::database::TursoOptions> {
+    if host.is_some() {
+        return Err(crate::error::fail(
+            "Turso doesn't support per-endpoint host overrides; configure its URL in TursoOptions",
+        ));
+    }
+    let Source::Turso(options) = source else {
+        return Err(crate::error::fail(
+            "Turso connections require typed TursoOptions configuration",
+        ));
+    };
+    validate_turso_url(&options.url)?;
+    if options.auth_token.trim().is_empty() {
+        return Err(crate::error::fail("Turso authentication token must not be empty"));
+    }
+    Ok(options.clone())
+}
+
 #[cfg(feature = "database-turso")]
 pub(crate) fn validate_turso_url(raw: &str) -> Result<()> {
     let parsed = url::Url::parse(raw)
@@ -647,6 +673,51 @@ mod turso_url_tests {
         ] {
             assert!(validate_turso_url(url).is_err(), "accepted {url}");
         }
+    }
+}
+
+#[cfg(all(test, feature = "database-turso"))]
+mod turso_resolution_tests {
+    use super::resolve_turso_options;
+    use crate::config::database::{Source, TursoOptions};
+
+    #[test]
+    fn resolves_typed_options_without_exposing_secrets() {
+        let options = TursoOptions::new(
+            "libsql://example-org.turso.io",
+            "private-auth-token",
+        );
+        let resolved = resolve_turso_options(&Source::Turso(options.clone()), None).unwrap();
+        assert_eq!(resolved.url, options.url);
+        assert_eq!(resolved.auth_token, options.auth_token);
+        assert!(!format!("{resolved:?}").contains("private-auth-token"));
+    }
+
+    #[test]
+    fn rejects_endpoint_host_overrides() {
+        let source = Source::Turso(TursoOptions::new(
+            "libsql://example-org.turso.io",
+            "private-auth-token",
+        ));
+        assert!(resolve_turso_options(&source, Some("other.example.com")).is_err());
+    }
+
+    #[test]
+    fn rejects_empty_auth_tokens() {
+        let source = Source::Turso(TursoOptions::new(
+            "libsql://example-org.turso.io",
+            "  ",
+        ));
+        assert!(resolve_turso_options(&source, None).is_err());
+    }
+
+    #[test]
+    fn rejects_non_turso_sources() {
+        assert!(resolve_turso_options(
+            &Source::Url("libsql://example-org.turso.io".into()),
+            None,
+        )
+        .is_err());
     }
 }
 
