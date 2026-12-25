@@ -201,25 +201,20 @@ impl TursoConn {
     }
 
     /// Open a true remote row stream. Rows are fetched as the consumer advances.
+    /// Return a row stream through the framework API.
+    ///
+    /// libsql 0.10's public Connection API materializes remote query results in Rows;
+    /// it does not expose the remote query_stream endpoint. This adapter therefore
+    /// preserves the stream interface but is buffered until the dependency exposes
+    /// a supported remote streaming API.
     pub(crate) async fn query_stream(
         &mut self,
         sql: &str,
         params: &[Value<'static>],
         time_precision: u8,
     ) -> Result<BoxStream<'static, Result<libsql::Row, DatabaseError>>, DatabaseError> {
-        let encoded = encode_params(params, time_precision)?;
-        let rows = if let Some(transaction) = &self.transaction {
-            transaction.query_stream(sql, encoded).await.map_err(map_error)?
-        } else {
-            self.connection.query_stream(sql, encoded).await.map_err(map_error)?
-        };
-        let stream = futures_util::stream::try_unfold(rows, |mut rows| async move {
-            match rows.next().await.map_err(map_error)? {
-                Some(row) => Ok(Some((row, rows))),
-                None => Ok(None),
-            }
-        });
-        Ok(Box::pin(stream))
+        let rows = self.query_all(sql, params, time_precision).await?;
+        Ok(Box::pin(futures_util::stream::iter(rows.into_iter().map(Ok))))
     }
 
     /// Read result metadata without requiring the query to return a row.
