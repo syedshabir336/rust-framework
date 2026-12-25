@@ -70,7 +70,7 @@ async fn drop_mysql(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "database-sqlite")]
+#[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
 async fn drop_sqlite(connection: &Connection) -> Result<()> {
     let (views, tables) = objects(connection).await?;
     if views.is_empty() && tables.is_empty() {
@@ -145,7 +145,7 @@ const POSTGRES_OBJECTS: &str = "\
             AND (d.deptype = 'e' OR (d.deptype IN ('a', 'i') AND d.refclassid = 'pg_class'::regclass))) \
     ) objects ORDER BY rank, statement";
 
-#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 async fn objects(connection: &Connection) -> Result<(Vec<String>, Vec<String>)> {
     let sql = match connection.driver() {
         Driver::Postgres => unreachable!("PostgreSQL drops through `drop_postgres`"),
@@ -155,6 +155,12 @@ async fn objects(connection: &Connection) -> Result<(Vec<String>, Vec<String>)> 
              AND table_type IN ('BASE TABLE', 'SYSTEM VERSIONED', 'VIEW') ORDER BY name"
         }
         Driver::Sqlite => {
+            "SELECT '\"' || REPLACE(name, '\"', '\"\"') || '\"' AS name, type = 'view' AS is_view \
+             FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'virtual', 'view') \
+             AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name"
+        },
+        #[cfg(feature = "database-turso")]
+        Driver::Turso => {
             "SELECT '\"' || REPLACE(name, '\"', '\"\"') || '\"' AS name, type = 'view' AS is_view \
              FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'virtual', 'view') \
              AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name"
