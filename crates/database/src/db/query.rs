@@ -17,7 +17,7 @@ use crate::error::ErrorInternals as _;
 use crate::{Error, Result};
 
 use super::builder::{PendingVector, vector_text};
-#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 use super::driver::LastInsertId;
 use super::driver::{DatabaseError, DriverConn, DriverResult};
 use super::pools::Lease;
