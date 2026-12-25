@@ -21,6 +21,7 @@ database = ["laravel_core/database", "laravel_database/database", "laravel_cache
 database-mysql = ["database", "laravel_core/database-mysql", "laravel_database/database-mysql", "laravel_cache/database-mysql"]
 database-postgres = ["database", "laravel_core/database-postgres", "laravel_database/database-postgres", "laravel_cache/database-postgres"]
 database-sqlite = ["database", "laravel_core/database-sqlite", "laravel_database/database-sqlite", "laravel_cache/database-sqlite"]
+database-turso = ["database", "laravel_core/database-turso", "laravel_database/database-turso"]
 inertia = ["laravel_core/inertia", "laravel_database/inertia"]
 opentelemetry = ["laravel_core/opentelemetry", "laravel_client/opentelemetry"]
 redis = ["dep:redis", "laravel_redis/redis", "laravel_cache/redis"]
