@@ -844,6 +844,24 @@ impl Locked {
         let span = super::query::span(driver, &display_sql);
         let connection: &mut DriverConn = &mut self.physical.connection;
         let started = std::time::Instant::now();
+        #[cfg(feature = "database-turso")]
+        let result = if driver == Driver::Turso {
+            match command {
+                Lifecycle::Begin if base + depth == 0 => connection.begin_transaction().await.map_err(Error::from),
+                Lifecycle::Commit if base + depth == 1 => connection.commit_transaction().await.map_err(Error::from),
+                Lifecycle::Rollback if base + depth == 1 => connection.rollback_transaction().await.map_err(Error::from),
+                _ => tracing::Instrument::instrument(connection.execute_simple(&exec_sql), span.clone())
+                    .await
+                    .map(|_| ())
+                    .map_err(Error::from),
+            }
+        } else {
+            tracing::Instrument::instrument(connection.execute_simple(&exec_sql), span.clone())
+                .await
+                .map(|_| ())
+                .map_err(Error::from)
+        };
+        #[cfg(not(feature = "database-turso"))]
         let result = tracing::Instrument::instrument(connection.execute_simple(&exec_sql), span.clone())
             .await
             .map(|_| ())
