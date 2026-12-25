@@ -105,6 +105,7 @@ struct UniqueMatch<'a> {
 }
 
 pub(crate) fn compile(driver: Driver, statement: Statement<'_>) -> Result<Sql> {
+    let driver = driver.sql_dialect();
     let mut bindings = Vec::new();
     let mut pending_vectors = Vec::new();
     let mut compiler = Compiler {
