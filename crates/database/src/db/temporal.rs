@@ -162,6 +162,7 @@ pub(crate) mod sqlite {
         }
     }
 
+    #[cfg(feature = "database-sqlite")]
     fn text(row: &SqliteRow, index: usize) -> Result<&str> {
         match row.cell(index)? {
             SqliteCell::Text(text) => Ok(text.as_str()),
@@ -169,6 +170,7 @@ pub(crate) mod sqlite {
         }
     }
 
+    #[cfg(feature = "database-sqlite")]
     fn number(row: &SqliteRow, index: usize) -> Result<Option<(i64, u32)>> {
         match row.cell(index)? {
             SqliteCell::Integer(seconds) => Ok(Some((*seconds, 0))),
@@ -177,6 +179,7 @@ pub(crate) mod sqlite {
         }
     }
 
+    #[cfg(feature = "database-sqlite")]
     fn julian(day: f64) -> Result<(i64, u32)> {
         let timestamp = (day - 2_440_587.5) * 86_400.0;
         let seconds = timestamp.floor();
@@ -192,6 +195,7 @@ pub(crate) mod sqlite {
         Ok((seconds, nanos % 1_000_000_000))
     }
 
+    #[cfg(feature = "database-sqlite")]
     fn parse(text: &str) -> Option<(DateTime, Option<Offset>)> {
         let mut parser = Parser(text.as_bytes());
         let date = parser.date()?;
@@ -200,6 +204,7 @@ pub(crate) mod sqlite {
         Some((date.to_datetime(time), parser.offset()?))
     }
 
+    #[cfg(feature = "database-sqlite")]
     fn invalid(kind: &str, text: &str) -> crate::Error {
         fail(format!("invalid {kind}: {text}"))
     }
