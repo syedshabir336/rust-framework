@@ -56,7 +56,7 @@ impl DriverOptions {
                 #[cfg(feature = "database-mysql")]
                 Some("mariadb") => Some(Driver::MariaDb),
                 #[cfg(feature = "database-sqlite")]
-                Some("sqlite") => Some(Driver::Sqlite),
+                Some("sqlite") => Some(Driver::Sqlite),\n                #[cfg(feature = "database-turso")]\n                Some("libsql") => Some(Driver::Turso),
                 _ => None,
             },
             _ => None,
