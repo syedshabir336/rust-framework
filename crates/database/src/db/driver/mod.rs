@@ -337,7 +337,7 @@ impl DriverConn {
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(conn) => conn.is_read_only(),
             #[cfg(feature = "database-turso")]
-            Self::Turso(conn) => conn.is_closed(),
+            Self::Turso(_) => false,
             #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
             _ => false,
         }
@@ -352,7 +352,7 @@ impl DriverConn {
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(conn) => conn.is_closed(),
             #[cfg(feature = "database-turso")]
-            Self::Turso(_) => false,
+            Self::Turso(conn) => conn.is_closed(),
         }
     }
 
