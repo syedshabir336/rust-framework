@@ -35,7 +35,7 @@ use futures_util::future::BoxFuture;
 use self::compile::Step;
 use crate::Result;
 use crate::db::identifier::TableName;
-use crate::db::{AssertSqlSafe, Connection, Driver, Query, Transaction};
+use crate::db::{AssertSqlSafe, Connection, Driver, Query, SqlDialect, Transaction};
 use crate::error::ErrorInternals as _;
 
 pub use self::blueprint::{
@@ -270,9 +270,9 @@ impl<'a> Schema<'a> {
                 in_transaction(connection, checks, Verify::Nothing, callback).await
             }
             #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
-            Driver::Sqlite if !joined => without_checks(connection, Verify::References, callback).await,
+            SqlDialect::Sqlite if !joined => without_checks(connection, Verify::References, callback).await,
             #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
-            Driver::Sqlite => {
+            SqlDialect::Sqlite => {
                 let checks = ("PRAGMA defer_foreign_keys = ON", "PRAGMA defer_foreign_keys = OFF");
                 in_transaction(connection, checks, Verify::References, callback).await
             }
@@ -389,12 +389,12 @@ impl<'a> IntoFuture for Change<'a> {
         Box::pin(async move {
             let steps = compile::plan(on.driver(), &operation).map_err(|error| error.at(location))?;
             match on {
-                On::Connection(connection) if connection.driver().sql_dialect() == Driver::Sqlite => {
+                On::Connection(connection) if connection.driver().sql_dialect() == SqlDialect::Sqlite => {
                     transaction(connection, async |tx| sqlite_steps(tx, location, steps).await)
                         .await
                         .map_err(|error| error.at(location))
                 }
-                On::Transaction(tx) if tx.driver().sql_dialect() == Driver::Sqlite => sqlite_steps(tx, location, steps).await,
+                On::Transaction(tx) if tx.driver().sql_dialect() == SqlDialect::Sqlite => sqlite_steps(tx, location, steps).await,
                 mut on => {
                     for step in steps {
                         let Step::Sql(sql) = step else {
@@ -419,7 +419,7 @@ pub(super) async fn transaction<T>(
 ) -> Result<T> {
     match connection.driver().sql_dialect() {
         #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
-        Driver::Sqlite => without_checks(connection, Verify::References, callback).await,
+        SqlDialect::Sqlite => without_checks(connection, Verify::References, callback).await,
         _ => connection.transaction(callback).await,
     }
 }
