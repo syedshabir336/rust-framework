@@ -10,6 +10,7 @@ on:
       - "Cargo.lock"
       - "crates/database/**"
       - "crates/core/**"
+      - "crates/queue/**"
       - ".github/workflows/database-feature-checks.yml"
   pull_request:
     paths:
