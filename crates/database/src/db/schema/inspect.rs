@@ -357,6 +357,17 @@ impl<'a> Schema<'a> {
                     )
                     .bind(table.name.clone())
                     .bind(table.sqlite_schema().to_owned()),
+                #[cfg(feature = "database-turso")]
+                Driver::Turso => on
+                    .query(
+                        "select null as name, group_concat(\"from\", ',') as columns, ?2 as foreign_schema, \
+                         \"table\" as foreign_table, group_concat(\"to\", ',') as foreign_columns, on_update, on_delete \
+                         from (select * from pragma_foreign_key_list(?1, ?2) order by id desc, seq) \
+                         group by id, \"table\", on_update, on_delete order by id desc"
+                            .into(),
+                    )
+                    .bind(table.name.clone())
+                    .bind(table.sqlite_schema().to_owned()),
             };
             let rows = query.at(location).select().await?;
             rows.iter()
@@ -569,7 +580,7 @@ impl<'a> Schema<'a> {
         Box::pin(async move {
             let driver = on.driver();
             let mut indexes = indexes(&mut on, driver, &table, location).await?;
-            if driver == Driver::Sqlite && !indexes.iter().any(|index| index.primary) {
+            if matches!(driver, Driver::Sqlite) && !indexes.iter().any(|index| index.primary) {\n                #[cfg(feature = "database-turso")]\n                let is_turso = driver == Driver::Turso;\n                #[cfg(not(feature = "database-turso"))]\n                let is_turso = false;\n                if is_turso { /* Turso reports primary keys through its SQLite-compatible index list. */ }
                 let primary = rowid_key(&mut on, &table, location).await?;
                 if !primary.is_empty() {
                     indexes.push(Index {
@@ -617,6 +628,18 @@ async fn indexes(
             .bind(table.name.clone())
         }
         Driver::Sqlite => {
+            on.query(
+                "select l.name as name, (select group_concat(name, ',') from \
+                 (select name from pragma_index_info(l.name, ?2) order by seqno)) as columns, \
+                 l.\"unique\" as is_unique, (l.origin = 'pk') as is_primary \
+                 from pragma_index_list(?1, ?2) l order by l.name"
+                    .into(),
+            )
+            .bind(table.name.clone())
+            .bind(table.sqlite_schema().to_owned())
+        }
+        #[cfg(feature = "database-turso")]
+        Driver::Turso => {
             on.query(
                 "select l.name as name, (select group_concat(name, ',') from \
                  (select name from pragma_index_info(l.name, ?2) order by seqno)) as columns, \
