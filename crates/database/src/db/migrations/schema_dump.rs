@@ -190,8 +190,15 @@ pub async fn dump(connection: &Connection, path: &Path, migration_data: bool) ->
             }
             dumped
         }
-        #[cfg(feature = "database-sqlite")]
+        #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
         Driver::Sqlite => dump_sqlite(connection, migration_data).await?,
+        #[cfg(feature = "database-turso")]
+        Driver::Turso => {
+            if migration_data {
+                return Err(crate::error::fail("Turso schema dumps with migration data are not supported yet; use a SQL-only schema dump"));
+            }
+            dump_sqlite(connection, false).await?
+        },
         #[cfg_attr(
             all(
                 feature = "database-postgres",
@@ -213,7 +220,7 @@ pub async fn dump(connection: &Connection, path: &Path, migration_data: bool) ->
 
 /// The schema without SQLite's own tables or the shadow tables of virtual tables, which creating
 /// the virtual table creates, then the `migrations` table's `INSERT` statements.
-#[cfg(feature = "database-sqlite")]
+#[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
 async fn dump_sqlite(connection: &Connection, migration_data: bool) -> Result<Vec<u8>> {
     let statements = connection
         .query(
@@ -290,6 +297,14 @@ pub async fn load(connection: &Connection, dump: &SchemaFile) -> Result<()> {
             } else {
                 client.run("sqlite3", &[], Some(dump.contents())).await?;
             }
+        }
+        #[cfg(feature = "database-turso")]
+        Driver::Turso => {
+            if !dump.is_sql() {
+                return Err(crate::error::fail("Turso can load SQL schema dumps, but not SQLite binary dump archives"));
+            }
+            let sql = String::from_utf8_lossy(dump.contents()).into_owned();
+            connection.query(AssertSqlSafe(sql)).unprepared().await?;
         }
         #[cfg_attr(
             all(
