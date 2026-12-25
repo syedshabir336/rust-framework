@@ -15,6 +15,8 @@ pub async fn drop_all(connection: &Connection) -> Result<()> {
         Driver::MySql | Driver::MariaDb => drop_mysql(connection).await,
         #[cfg(feature = "database-sqlite")]
         Driver::Sqlite => drop_sqlite(connection).await,
+        #[cfg(feature = "database-turso")]
+        Driver::Turso => drop_sqlite(connection).await,
         #[cfg_attr(
             all(feature = "database-mysql", feature = "database-sqlite"),
             expect(unreachable_patterns, reason = "every driver is enabled")
