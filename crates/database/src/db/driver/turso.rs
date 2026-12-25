@@ -7,6 +7,7 @@ use crate::config::database::TursoOptions;
 use crate::db::Value;
 
 use super::error::DatabaseError;
+use futures_util::stream::{BoxStream, TryStreamExt};
 
 /// A remote libSQL database and one connection backed by its HTTP client.
 pub(crate) struct TursoConn {
@@ -14,6 +15,7 @@ pub(crate) struct TursoConn {
     _database: libsql::Database,
     connection: libsql::Connection,
     transaction: Option<libsql::Transaction>,
+    broken: bool,
 }
 
 impl TursoConn {
@@ -44,11 +46,13 @@ impl TursoConn {
             _database: database,
             connection,
             transaction: None,
+            broken: false,
         })
     }
 
     /// Check that the remote endpoint can execute a trivial read.
     pub(crate) async fn ping(&mut self) -> Result<(), DatabaseError> {
+        if self.broken { return Err(DatabaseError::Io(std::io::Error::new(std::io::ErrorKind::NotConnected, "Turso connection is no longer usable"))); }
         let mut rows = if let Some(transaction) = &self.transaction {
             transaction.query("SELECT 1", ()).await.map_err(map_error)?
         } else {
@@ -79,6 +83,8 @@ impl TursoConn {
     }
 
     /// Whether the underlying connection is currently in autocommit mode.
+    pub(crate) fn is_closed(&self) -> bool { self.broken }
+
     pub(crate) fn is_autocommit(&self) -> bool {
         self.transaction.is_none()
     }
@@ -162,6 +168,77 @@ impl TursoConn {
             self.connection.query(sql, encoded).await.map_err(map_error)?
         };
         rows.next().await.map_err(map_error)
+    }
+
+    /// Fetch statement result sets using libSQL's remote batch protocol.
+    /// The batch API intentionally has no parameter binding; callers with parameters
+    /// receive an explicit error rather than silently executing only the first statement.
+    pub(crate) async fn query_batch(
+        &mut self,
+        sql: &str,
+        params: &[Value<'static>],
+        time_precision: u8,
+    ) -> Result<Vec<Vec<libsql::Row>>, DatabaseError> {
+        if !params.is_empty() {
+            return Err(DatabaseError::Encode(
+                "Turso multi-statement batches do not support bound parameters; split the statements and bind each separately".into(),
+            ));
+        }
+        let mut batch = if let Some(transaction) = &self.transaction {
+            transaction.execute_batch(sql).await.map_err(map_error)?
+        } else {
+            self.connection.execute_batch(sql).await.map_err(map_error)?
+        };
+        let mut sets = Vec::new();
+        while let Some(Some(mut rows)) = batch.next_stmt_row() {
+            let mut result = Vec::new();
+            while let Some(row) = rows.next().await.map_err(map_error)? {
+                result.push(row);
+            }
+            sets.push(result);
+        }
+        let _ = time_precision;
+        Ok(sets)
+    }
+
+    /// Open a true remote row stream. Rows are fetched as the consumer advances.
+    pub(crate) async fn query_stream(
+        &mut self,
+        sql: &str,
+        params: &[Value<'static>],
+        time_precision: u8,
+    ) -> Result<BoxStream<'static, Result<libsql::Row, DatabaseError>>, DatabaseError> {
+        let encoded = encode_params(params, time_precision)?;
+        let rows = if let Some(transaction) = &self.transaction {
+            transaction.query_stream(sql, encoded).await.map_err(map_error)?
+        } else {
+            self.connection.query_stream(sql, encoded).await.map_err(map_error)?
+        };
+        let stream = futures_util::stream::try_unfold(rows, |mut rows| async move {
+            match rows.next().await.map_err(map_error)? {
+                Some(row) => Ok(Some((row, rows))),
+                None => Ok(None),
+            }
+        });
+        Ok(Box::pin(stream))
+    }
+
+    /// Read result metadata without requiring the query to return a row.
+    pub(crate) async fn column_names(
+        &mut self,
+        sql: &str,
+        params: &[Value<'static>],
+        time_precision: u8,
+    ) -> Result<Vec<String>, DatabaseError> {
+        let encoded = encode_params(params, time_precision)?;
+        let rows = if let Some(transaction) = &self.transaction {
+            transaction.query(sql, encoded).await.map_err(map_error)?
+        } else {
+            self.connection.query(sql, encoded).await.map_err(map_error)?
+        };
+        Ok((0..rows.column_count())
+            .map(|index| rows.column_name(index).unwrap_or("").to_owned())
+            .collect())
     }
 
     /// Access the underlying libSQL connection for adapter operations.
