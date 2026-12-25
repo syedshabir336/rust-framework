@@ -367,6 +367,8 @@ impl Database {
                 let path = options.filename.clone();
                 Ok(Self::Sqlite(options, path))
             }
+            #[cfg(feature = "database-turso")]
+            DriverOptions::Turso(_) => Err(crate::error::fail("database refresh tests require a local database driver; Turso cannot create an isolated test database")),
         }
     }
 
