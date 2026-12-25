@@ -7,7 +7,7 @@ use crate::config::database::TursoOptions;
 use crate::db::Value;
 
 use super::error::DatabaseError;
-use futures_util::stream::{BoxStream, TryStreamExt};
+use futures_util::stream::BoxStream;
 
 /// A remote libSQL database and one connection backed by its HTTP client.
 pub(crate) struct TursoConn {
