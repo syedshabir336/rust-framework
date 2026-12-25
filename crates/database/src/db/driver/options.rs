@@ -196,6 +196,37 @@ impl DriverOptions {
     }
 }
 
+
+/// Validates the URL portion of a remote Turso connection.
+///
+/// Credentials are supplied separately through `TursoOptions::auth_token`; accepting credentials,
+/// query parameters, or fragments in the URL would create ambiguous and potentially leaky config.
+#[cfg(feature = "database-turso")]
+pub(crate) fn validate_turso_url(raw: &str) -> Result<()> {
+    let parsed = url::Url::parse(raw)
+        .map_err(|error| crate::error::fail(format!("invalid Turso database URL: {error}")))?;
+    if parsed.scheme() != "libsql" {
+        return Err(crate::error::fail("Turso URLs must use the `libsql://` scheme"));
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return Err(crate::error::fail("Turso URLs must include a database host"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(crate::error::fail(
+            "Turso credentials must be supplied through `TursoOptions::auth_token`, not the URL",
+        ));
+    }
+    if parsed.port().is_some() || parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(crate::error::fail(
+            "Turso URLs don't support ports, query parameters, or fragments",
+        ));
+    }
+    if !matches!(parsed.path(), "" | "/") {
+        return Err(crate::error::fail("Turso URLs must not include a database path"));
+    }
+    Ok(())
+}
+
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 fn format_host_port(host: &str, port: u16) -> String {
     if host.contains(':') {
@@ -586,3 +617,36 @@ mod mysql_tests {
         assert!(options.enable_cleartext_plugin);
     }
 }
+
+#[cfg(all(test, feature = "database-turso"))]
+mod turso_url_tests {
+    use super::validate_turso_url;
+
+    #[test]
+    fn accepts_a_remote_libsql_url() {
+        assert!(validate_turso_url("libsql://my-db-org.turso.io").is_ok());
+    }
+
+    #[test]
+    fn rejects_non_libsql_schemes() {
+        assert!(validate_turso_url("https://my-db-org.turso.io").is_err());
+    }
+
+    #[test]
+    fn rejects_credentials_embedded_in_url() {
+        assert!(validate_turso_url("libsql://user:secret@my-db-org.turso.io").is_err());
+    }
+
+    #[test]
+    fn rejects_unsupported_url_components() {
+        for url in [
+            "libsql://my-db-org.turso.io:443",
+            "libsql://my-db-org.turso.io?authToken=secret",
+            "libsql://my-db-org.turso.io/database",
+            "libsql://my-db-org.turso.io#fragment",
+        ] {
+            assert!(validate_turso_url(url).is_err(), "accepted {url}");
+        }
+    }
+}
+
