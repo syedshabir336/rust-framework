@@ -4,6 +4,8 @@ pub(crate) mod error;
 #[cfg(feature = "database-mysql")]
 pub(crate) mod mysql;
 pub(crate) mod options;
+#[cfg(feature = "database-turso")]
+pub(crate) mod turso;
 #[cfg(feature = "database-postgres")]
 pub(crate) mod postgres;
 #[cfg(feature = "database-sqlite")]
