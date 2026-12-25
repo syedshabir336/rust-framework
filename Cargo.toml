@@ -108,6 +108,8 @@ minijinja = ["dep:minijinja", "laravel_http/minijinja", "laravel_feature/minijin
 database = ["dep:fake", "dep:laravel-rust-model-macros", "laravel_core/database", "laravel_database/database", "laravel_cache/database", "laravel_http/database", "laravel_queue/database", "laravel_events/database", "laravel_notifications/database", "laravel_workflow/database", "laravel_schedule/database", "laravel_feature/database", "laravel_ai?/database"]
 ## SQLite database connections.
 database-sqlite = ["database", "laravel_core/database-sqlite", "laravel_database/database-sqlite", "laravel_cache/database-sqlite", "laravel_http/database-sqlite", "laravel_queue/database-sqlite", "laravel_events/database-sqlite", "laravel_notifications/database-sqlite", "laravel_workflow/database-sqlite", "laravel_schedule/database-sqlite", "laravel_feature/database-sqlite", "laravel_search?/database-sqlite", "laravel_ai?/database-sqlite"]
+## Remote Turso database connections.
+database-turso = ["database", "laravel_core/database-turso", "laravel_database/database-turso"]
 ## PostgreSQL database connections.
 database-postgres = ["database", "laravel_core/database-postgres", "laravel_database/database-postgres", "laravel_cache/database-postgres", "laravel_http/database-postgres", "laravel_queue/database-postgres", "laravel_events/database-postgres", "laravel_notifications/database-postgres", "laravel_workflow/database-postgres", "laravel_schedule/database-postgres", "laravel_feature/database-postgres", "laravel_search?/database-postgres", "laravel_ai?/database-postgres"]
 ## MySQL and MariaDB database connections.
