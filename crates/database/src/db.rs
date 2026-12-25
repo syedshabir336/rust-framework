@@ -106,6 +106,9 @@ pub enum Driver {
     MariaDb,
     /// SQLite.
     Sqlite,
+    /// Remote Turso/libSQL.
+    #[cfg(feature = "database-turso")]
+    Turso,
 }
 
 impl Driver {
@@ -115,6 +118,8 @@ impl Driver {
             Self::MySql => "MySQL",
             Self::MariaDb => "MariaDB",
             Self::Sqlite => "SQLite",
+            #[cfg(feature = "database-turso")]
+            Self::Turso => "Turso",
         }
     }
 
