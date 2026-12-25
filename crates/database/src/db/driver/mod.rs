@@ -53,7 +53,7 @@ pub(crate) type DriverResultSet = (Vec<DriverRow>, DriverResult);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LastInsertId {
-    #[cfg(feature = "database-sqlite")]
+    #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
     Signed(i64),
     #[cfg(feature = "database-mysql")]
     Unsigned(u64),
@@ -579,7 +579,7 @@ impl DriverConn {
                     .collect()
             }),
             #[cfg(feature = "database-turso")]
-            Self::Turso(conn) => conn.query_all(sql, params, time_precision).await.map(|rows| vec![(rows.into_iter().filter_map(|row| TursoRow::try_from(row).ok().map(DriverRow::Turso)).collect(), DriverResult::default())]),
+            Self::Turso(conn) => conn.query_all(sql, params, time_precision).await.and_then(|rows| rows.into_iter().map(|row| TursoRow::try_from(row).map(DriverRow::Turso)).collect::<Result<Vec<_>, _>>().map(|rows| vec![(rows, DriverResult::default())])),
         }
     }
 
