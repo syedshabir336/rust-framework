@@ -262,7 +262,7 @@ impl QueryResult {
         match self.0.last_insert_id {
             None => Ok(None),
             Some(id) => match id {
-                #[cfg(feature = "database-sqlite")]
+                #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
                 LastInsertId::Signed(id) => Ok(Some(id)),
                 #[cfg(feature = "database-mysql")]
                 LastInsertId::Unsigned(id) => i64::try_from(id).map(Some).map_err(Into::into),
