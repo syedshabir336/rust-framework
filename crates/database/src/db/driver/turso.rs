@@ -96,7 +96,7 @@ impl TursoConn {
 
     /// Execute a statement without bound parameters.
     pub(crate) async fn execute_simple(
-        &self,
+        &mut self,
         sql: &str,
     ) -> Result<super::DriverResult, DatabaseError> {
         let rows_affected = if let Some(transaction) = &self.transaction {
@@ -112,7 +112,7 @@ impl TursoConn {
 
     /// Execute a parameterized statement.
     pub(crate) async fn execute(
-        &self,
+        &mut self,
         sql: &str,
         params: &[Value<'static>],
         time_precision: u8,
@@ -131,7 +131,7 @@ impl TursoConn {
 
     /// Fetch all rows from a parameterized query.
     pub(crate) async fn query_all(
-        &self,
+        &mut self,
         sql: &str,
         params: &[Value<'static>],
         time_precision: u8,
@@ -151,7 +151,7 @@ impl TursoConn {
 
     /// Fetch the first row from a parameterized query, if one exists.
     pub(crate) async fn query_one(
-        &self,
+        &mut self,
         sql: &str,
         params: &[Value<'static>],
         time_precision: u8,
