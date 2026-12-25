@@ -6,6 +6,8 @@ pub(crate) mod mysql;
 pub(crate) mod options;
 #[cfg(feature = "database-turso")]
 pub(crate) mod turso;
+#[cfg(feature = "database-turso")]
+pub(crate) mod turso_row;
 #[cfg(feature = "database-postgres")]
 pub(crate) mod postgres;
 #[cfg(feature = "database-sqlite")]
@@ -278,6 +280,8 @@ pub(crate) enum DriverRow {
     MySql(mysql::MySqlRow),
     #[cfg(feature = "database-sqlite")]
     Sqlite(sqlite::SqliteRow),
+    #[cfg(feature = "database-turso")]
+    Turso(turso_row::TursoRow),
 }
 
 /// A live physical connection to one enabled backend.
