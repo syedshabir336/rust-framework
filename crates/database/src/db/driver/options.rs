@@ -226,8 +226,8 @@ impl DriverOptions {
 /// query parameters, or fragments in the URL would create ambiguous and potentially leaky config.
 /// Resolve typed Turso options and reject endpoint overrides the remote protocol cannot honor.
 ///
-/// This deliberately remains separate from `DriverOptions::detect_driver` until the physical
-/// Turso adapter is available: a configuration must not be advertised as connectable prematurely.
+/// Turso is selected only through typed options so URL credentials and ambiguous endpoint
+/// parameters cannot bypass validation.
 #[cfg(feature = "database-turso")]
 pub(crate) fn resolve_turso_options(
     source: &Source,
