@@ -170,3 +170,49 @@ fn type_mismatch(expected: &str, actual: &libsql::Value) -> crate::Error {
         "mismatched types; Rust type `{expected}` is not compatible with Turso type `{kind}`"
     ))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(values: Vec<libsql::Value>) -> TursoRow {
+        let columns = (0..values.len()).map(|index| format!("column_{index}")).collect();
+        TursoRow { columns, values }
+    }
+
+    #[test]
+    fn decodes_sqlite_compatible_scalars() {
+        let row = row(vec![
+            libsql::Value::Integer(1),
+            libsql::Value::Integer(42),
+            libsql::Value::Real(3.5),
+            libsql::Value::Text("hello".into()),
+            libsql::Value::Blob(vec![1, 2, 3]),
+        ]);
+        assert!(row.decode_bool(0).unwrap());
+        assert_eq!(row.decode_i64(1).unwrap(), 42);
+        assert_eq!(row.decode_f64(2).unwrap(), 3.5);
+        assert_eq!(row.decode_string(3).unwrap(), "hello");
+        assert_eq!(row.decode_bytes(4).unwrap(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn nulls_and_missing_columns_are_distinguished() {
+        let row = row(vec![libsql::Value::Null]);
+        assert!(row.is_null(0).unwrap());
+        assert!(row.decode_i64(0).is_err());
+        assert!(row.check_position(1).is_err());
+    }
+
+    #[test]
+    fn decodes_json_and_decimal_text() {
+        let row = row(vec![
+            libsql::Value::Text(r#"{"answer":42}"#.into()),
+            libsql::Value::Text("12.50".into()),
+        ]);
+        let json: serde_json::Value = row.decode_json(0).unwrap();
+        assert_eq!(json["answer"], 42);
+        assert_eq!(row.decode_decimal(1).unwrap().to_string(), "12.5");
+    }
+}
