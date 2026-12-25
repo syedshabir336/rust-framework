@@ -125,6 +125,15 @@ impl Driver {
 
     /// Whether an insert can return the row it inserted, with `returning`. MariaDB can from 10.5,
     /// and the bundled SQLite from 3.35.
+    /// SQL dialect used by Turso/libSQL for framework-generated statements.
+    pub(crate) const fn sql_dialect(self) -> Self {
+        match self {
+            #[cfg(feature = "database-turso")]
+            Self::Turso => Self::Sqlite,
+            driver => driver,
+        }
+    }
+
     pub(crate) const fn returns_inserted_rows(self) -> bool {
         !matches!(self, Self::MySql)
     }
