@@ -244,6 +244,8 @@ impl DatabaseError {
             Driver::Postgres => server.code.as_deref() == Some("3D000"),
             Driver::MySql | Driver::MariaDb => server.mysql_errno == Some(1049),
             Driver::Sqlite => false,
+            #[cfg(feature = "database-turso")]
+            Driver::Turso => false,
         }
     }
 }
