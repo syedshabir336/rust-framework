@@ -333,6 +333,8 @@ impl Connection {
     pub async fn server_version(&self) -> Result<String> {
         let sql = match self.driver() {
             Driver::Sqlite => "SELECT sqlite_version()",
+            #[cfg(feature = "database-turso")]
+            Driver::Turso => "SELECT sqlite_version()",
             Driver::Postgres | Driver::MySql | Driver::MariaDb => "SELECT version()",
         };
         self.query(sql)
