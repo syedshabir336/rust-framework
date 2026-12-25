@@ -57,6 +57,61 @@ impl TursoConn {
         Ok(())
     }
 
+    /// Execute a statement without bound parameters.
+    pub(crate) async fn execute_simple(
+        &self,
+        sql: &str,
+    ) -> Result<super::DriverResult, DatabaseError> {
+        let rows_affected = self.connection.execute(sql, ()).await.map_err(map_error)?;
+        Ok(super::DriverResult {
+            rows_affected,
+            last_insert_id: None,
+        })
+    }
+
+    /// Execute a parameterized statement.
+    pub(crate) async fn execute(
+        &self,
+        sql: &str,
+        params: &[Value<'static>],
+        time_precision: u8,
+    ) -> Result<super::DriverResult, DatabaseError> {
+        let encoded = encode_params(params, time_precision)?;
+        let rows_affected = self.connection.execute(sql, encoded).await.map_err(map_error)?;
+        Ok(super::DriverResult {
+            rows_affected,
+            last_insert_id: None,
+        })
+    }
+
+    /// Fetch all rows from a parameterized query.
+    pub(crate) async fn query_all(
+        &self,
+        sql: &str,
+        params: &[Value<'static>],
+        time_precision: u8,
+    ) -> Result<Vec<libsql::Row>, DatabaseError> {
+        let encoded = encode_params(params, time_precision)?;
+        let mut rows = self.connection.query(sql, encoded).await.map_err(map_error)?;
+        let mut result = Vec::new();
+        while let Some(row) = rows.next().await.map_err(map_error)? {
+            result.push(row);
+        }
+        Ok(result)
+    }
+
+    /// Fetch the first row from a parameterized query, if one exists.
+    pub(crate) async fn query_one(
+        &self,
+        sql: &str,
+        params: &[Value<'static>],
+        time_precision: u8,
+    ) -> Result<Option<libsql::Row>, DatabaseError> {
+        let encoded = encode_params(params, time_precision)?;
+        let mut rows = self.connection.query(sql, encoded).await.map_err(map_error)?;
+        rows.next().await.map_err(map_error)
+    }
+
     /// Access the underlying libSQL connection for adapter operations.
     pub(crate) const fn connection(&self) -> &libsql::Connection {
         &self.connection
