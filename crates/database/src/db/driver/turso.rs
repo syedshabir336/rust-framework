@@ -5,6 +5,7 @@
 //! transaction semantics have been implemented.
 
 use crate::config::database::TursoOptions;
+use crate::db::Value;
 
 use super::error::DatabaseError;
 
@@ -66,4 +67,100 @@ fn map_error(_error: libsql::Error) -> DatabaseError {
     // libSQL errors can include request metadata. Do not surface raw transport errors because
     // they may contain the bearer token; initialization errors above are explicitly redacted.
     DatabaseError::Protocol("Turso request failed".into())
+}
+
+
+/// Encode framework values using libSQL's SQLite-compatible wire types.
+///
+/// Temporal values intentionally use the same canonical text representation as the SQLite
+/// adapter. libSQL has no native decimal, JSON, UUID, ULID, or vector parameter types, so
+/// scalar structured values are represented as text; vectors remain unsupported.
+pub(crate) fn encode_params(
+    params: &[Value<'static>],
+    time_precision: u8,
+) -> Result<Vec<libsql::Value>, DatabaseError> {
+    let mut out = Vec::with_capacity(params.len());
+    for value in params {
+        if value.is_null() {
+            out.push(libsql::Value::Null);
+            continue;
+        }
+
+        let param = match value {
+            Value::Boolean(Some(value)) => libsql::Value::Integer(i64::from(*value)),
+            Value::SmallInteger(Some(value)) => libsql::Value::Integer(i64::from(*value)),
+            Value::Integer(Some(value)) => libsql::Value::Integer(i64::from(*value)),
+            Value::BigInteger(Some(value)) => libsql::Value::Integer(*value),
+            Value::UnsignedInteger(Some(value)) => {
+                let signed = i64::try_from(*value)
+                    .map_err(|_| DatabaseError::Encode(format!("unsigned integer {value} exceeds i64::MAX")))?;
+                libsql::Value::Integer(signed)
+            }
+            Value::Real(Some(value)) => libsql::Value::Real(f64::from(*value)),
+            Value::Double(Some(value)) => libsql::Value::Real(*value),
+            Value::Text(Some(value)) => libsql::Value::Text(value.clone().into_owned()),
+            Value::Binary(Some(value)) => libsql::Value::Blob(value.clone().into_owned()),
+            Value::Date(Some(value)) => {
+                libsql::Value::Text(crate::db::temporal::sqlite::date(*value))
+            }
+            Value::Time(Some(value)) => libsql::Value::Text(
+                crate::db::temporal::sqlite::time(*value, time_precision),
+            ),
+            Value::DateTime(Some(value)) => libsql::Value::Text(
+                crate::db::temporal::sqlite::datetime(*value, time_precision),
+            ),
+            Value::Timestamp(Some(value)) => libsql::Value::Text(
+                crate::db::temporal::sqlite::timestamp(*value, time_precision),
+            ),
+            Value::Decimal(Some(value)) => libsql::Value::Text(value.to_string()),
+            Value::Json(Some(value)) => {
+                let payload = value
+                    .0
+                    .as_ref()
+                    .map_err(|error| DatabaseError::Encode(error.to_string()))?;
+                libsql::Value::Text(payload.to_json_string())
+            }
+            Value::Uuid(Some(value)) => libsql::Value::Text(value.to_string()),
+            Value::Ulid(Some(value)) => libsql::Value::Text(value.to_string()),
+            Value::Vector(Some(_)) => {
+                return Err(DatabaseError::Encode("Turso doesn't support vector bindings".into()));
+            }
+            _ => unreachable!("null values handled above"),
+        };
+        out.push(param);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_null_and_scalar_values() {
+        let values = [
+            Value::Boolean(None),
+            Value::BigInteger(Some(42)),
+            Value::Text(Some("hello".into())),
+            Value::Binary(Some(vec![1_u8, 2, 3].into())),
+        ];
+        let encoded = encode_params(&values, 6).unwrap();
+
+        assert!(matches!(encoded[0], libsql::Value::Null));
+        assert!(matches!(encoded[1], libsql::Value::Integer(42)));
+        assert!(matches!(&encoded[2], libsql::Value::Text(value) if value == "hello"));
+        assert!(matches!(&encoded[3], libsql::Value::Blob(value) if value == &[1, 2, 3]));
+    }
+
+    #[test]
+    fn rejects_unsigned_values_outside_sqlite_integer_range() {
+        let error = encode_params(&[Value::UnsignedInteger(Some(u64::MAX))], 6).unwrap_err();
+        assert!(matches!(error, DatabaseError::Encode(_)));
+    }
+
+    #[test]
+    fn rejects_vector_bindings() {
+        let error = encode_params(&[Value::Vector(Some(vec![0.1_f32, 0.2].into()))], 6).unwrap_err();
+        assert!(matches!(error, DatabaseError::Encode(_)));
+    }
 }
