@@ -29,16 +29,21 @@ const fn step(precision: u8) -> u32 {
 /// `23:17:41.123456`, `1999-12-31 23:17:41.5`, and `2024-02-29T17:47:41+00:00`, with 0, 3, 6, or 9
 /// fractional digits. Reads also accept a `T` or space between the date and time, minutes without
 /// seconds, and a `Z` or `+hh:mm` offset, which a timestamp applies and the others ignore.
-#[cfg(feature = "database-sqlite")]
+#[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
 pub(crate) mod sqlite {
     use std::fmt::Write as _;
 
     use jiff::civil::{Date, DateTime, Time};
     use jiff::tz::Offset;
-    use jiff::{Span, Timestamp};
+    use jiff::Timestamp;
+    #[cfg(feature = "database-sqlite")]
+    use jiff::Span;
 
+    #[cfg(feature = "database-sqlite")]
     use crate::Result;
+    #[cfg(feature = "database-sqlite")]
     use crate::db::driver::sqlite::{SqliteCell, SqliteRow};
+    #[cfg(feature = "database-sqlite")]
     use crate::error::fail;
 
     pub(crate) fn date(value: Date) -> String {
@@ -100,6 +105,7 @@ pub(crate) mod sqlite {
         written.expect("writing to a string succeeds");
     }
 
+    #[cfg(feature = "database-sqlite")]
     pub(crate) fn decode_date(row: &SqliteRow, index: usize) -> Result<Date> {
         let text = text(row, index)?;
         let mut parser = Parser(text.as_bytes());
@@ -109,6 +115,7 @@ pub(crate) mod sqlite {
             .ok_or_else(|| invalid("date", text))
     }
 
+    #[cfg(feature = "database-sqlite")]
     pub(crate) fn decode_time(row: &SqliteRow, index: usize) -> Result<Time> {
         let text = text(row, index)?;
         let mut parser = Parser(text.as_bytes());
@@ -119,6 +126,7 @@ pub(crate) mod sqlite {
     }
 
     /// A date and time in the zone it was written in, ignoring any offset.
+    #[cfg(feature = "database-sqlite")]
     pub(crate) fn decode_datetime(row: &SqliteRow, index: usize) -> Result<DateTime> {
         match number(row, index)? {
             Some((seconds, nanos)) => {
@@ -142,6 +150,7 @@ pub(crate) mod sqlite {
     }
 
     /// An instant, where a date and time without an offset is in UTC.
+    #[cfg(feature = "database-sqlite")]
     pub(crate) fn decode_timestamp(row: &SqliteRow, index: usize) -> Result<Timestamp> {
         match number(row, index)? {
             Some((seconds, nanos)) => Ok(Timestamp::new(seconds, nanos as i32)?),
@@ -195,8 +204,10 @@ pub(crate) mod sqlite {
         fail(format!("invalid {kind}: {text}"))
     }
 
+    #[cfg(feature = "database-sqlite")]
     struct Parser<'a>(&'a [u8]);
 
+    #[cfg(feature = "database-sqlite")]
     impl Parser<'_> {
         fn date(&mut self) -> Option<Date> {
             let negative = self.byte(b"-+") == Some(b'-');
