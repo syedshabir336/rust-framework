@@ -11,6 +11,7 @@ on:
       - "crates/database/**"
       - "crates/core/**"
       - "crates/queue/**"
+      - "crates/queue/**"
       - ".github/workflows/database-feature-checks.yml"
   pull_request:
     paths:
