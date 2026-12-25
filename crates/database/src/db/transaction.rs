@@ -1035,13 +1035,13 @@ impl Drop for Physical {
 
 /// Foreign key checks turned off on a connection. Dropping it before [`Self::restore`] discards
 /// the connection, so the pool never hands out a connection without checks.
-#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 pub(super) struct ForeignKeysOff {
     pinned: Option<Pinned>,
     driver: Driver,
 }
 
-#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 impl ForeignKeysOff {
     /// Turn checks off on the connection, outside any transaction. Returns `None` when they were off.
     pub(super) async fn turn_off(pinned: &Pinned, driver: Driver) -> Result<Option<Self>> {
@@ -1074,14 +1074,13 @@ impl ForeignKeysOff {
     }
 }
 
-#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 async fn fk_enabled(conn: &mut DriverConn, driver: Driver) -> Result<bool> {
     let sql = match driver {
-        Driver::Sqlite => "PRAGMA foreign_keys",
+        Driver::Sqlite | Driver::Turso => "PRAGMA foreign_keys",
         Driver::MySql | Driver::MariaDb => "SELECT CAST(@@foreign_key_checks AS SIGNED)",
         Driver::Postgres => return Ok(false),
-        #[cfg(feature = "database-turso")]
-        Driver::Turso => return Ok(false),
+        
     };
     let row = conn
         .query_one(sql, &[], 6, false, false)
@@ -1091,22 +1090,21 @@ async fn fk_enabled(conn: &mut DriverConn, driver: Driver) -> Result<bool> {
     Ok(row.try_get::<i64>(0)? != 0)
 }
 
-#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 async fn fk_set(conn: &mut DriverConn, driver: Driver, enabled: bool) -> Result<()> {
     let sql = match (driver, enabled) {
-        (Driver::Sqlite, true) => "PRAGMA foreign_keys = ON",
-        (Driver::Sqlite, false) => "PRAGMA foreign_keys = OFF",
+        (Driver::Sqlite | Driver::Turso, true) => "PRAGMA foreign_keys = ON",
+        (Driver::Sqlite | Driver::Turso, false) => "PRAGMA foreign_keys = OFF",
         (Driver::MySql | Driver::MariaDb, true) => "SET foreign_key_checks = 1",
         (Driver::MySql | Driver::MariaDb, false) => "SET foreign_key_checks = 0",
         (Driver::Postgres, _) => return Ok(()),
-        #[cfg(feature = "database-turso")]
-        (Driver::Turso, _) => return Ok(()),
+        
     };
     conn.execute_simple(sql).await?;
     Ok(())
 }
 
-#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 impl Drop for ForeignKeysOff {
     fn drop(&mut self) {
         if let Some(pinned) = &self.pinned {
