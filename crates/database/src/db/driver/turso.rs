@@ -185,7 +185,11 @@ impl TursoConn {
             self.connection.execute_batch(sql).await.map_err(map_error)?
         };
         let mut sets = Vec::new();
-        while let Some(Some(mut rows)) = batch.next_stmt_row() {
+        while let Some(statement_rows) = batch.next_stmt_row() {
+            let Some(mut rows) = statement_rows else {
+                // A conditional batch statement may be skipped; continue to later statements.
+                continue;
+            };
             let mut result = Vec::new();
             while let Some(row) = rows.next().await.map_err(map_error)? {
                 result.push(row);
