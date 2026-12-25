@@ -3,6 +3,9 @@
 //! This module owns the remote database handle for as long as its physical connection is alive.
 //! The shared driver dispatch owns this adapter for the lifetime of a pooled connection.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::config::database::TursoOptions;
 use crate::db::Value;
 
@@ -15,6 +18,7 @@ pub(crate) struct TursoConn {
     _database: libsql::Database,
     connection: libsql::Connection,
     transaction: Option<libsql::Transaction>,
+    broken: Arc<AtomicBool>,
 }
 
 impl TursoConn {
@@ -45,38 +49,58 @@ impl TursoConn {
             _database: database,
             connection,
             transaction: None,
+            broken: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.broken.load(Ordering::Acquire)
+    }
+
+    fn error_mapper(&self) -> impl Fn(libsql::Error) -> DatabaseError {
+        let broken = Arc::clone(&self.broken);
+        move |error| {
+            let mapped = map_error(error);
+            if mapped.is_lost_connection() {
+                broken.store(true, Ordering::Release);
+            }
+            mapped
+        }
     }
 
     /// Check that the remote endpoint can execute a trivial read.
     pub(crate) async fn ping(&mut self) -> Result<(), DatabaseError> {
+        let map_error = self.error_mapper();
         let mut rows = if let Some(transaction) = &self.transaction {
-            transaction.query("SELECT 1", ()).await.map_err(map_error)?
+            transaction.query("SELECT 1", ()).await.map_err(|error| map_error(error))?
         } else {
-            self.connection.query("SELECT 1", ()).await.map_err(map_error)?
+            self.connection.query("SELECT 1", ()).await.map_err(|error| map_error(error))?
         };
-        rows.next().await.map_err(map_error)?;
+        rows.next().await.map_err(|error| map_error(error))?;
         Ok(())
     }
 
     /// Start a libSQL transaction. The caller owns the returned transaction and must
     /// commit or roll it back before issuing further operations on this adapter connection.
     pub(crate) async fn begin_transaction(&mut self) -> Result<(), DatabaseError> {
+        let map_error = self.error_mapper();
         if self.transaction.is_some() {
             return Err(DatabaseError::Protocol("Turso transaction is already active".into()));
         }
-        self.transaction = Some(self.connection.transaction().await.map_err(map_error)?);
+        self.transaction = Some(self.connection.transaction().await.map_err(|error| map_error(error))?);
         Ok(())
     }
 
     pub(crate) async fn commit_transaction(&mut self) -> Result<(), DatabaseError> {
+        let map_error = self.error_mapper();
         let transaction = self.transaction.take().ok_or_else(|| DatabaseError::Protocol("no active Turso transaction".into()))?;
-        transaction.commit().await.map_err(map_error)
+        transaction.commit().await.map_err(|error| map_error(error))
     }
 
     pub(crate) async fn rollback_transaction(&mut self) -> Result<(), DatabaseError> {
+        let map_error = self.error_mapper();
         let transaction = self.transaction.take().ok_or_else(|| DatabaseError::Protocol("no active Turso transaction".into()))?;
-        transaction.rollback().await.map_err(map_error)
+        transaction.rollback().await.map_err(|error| map_error(error))
     }
 
     /// Whether the underlying connection is currently in autocommit mode.
@@ -99,10 +123,11 @@ impl TursoConn {
         &mut self,
         sql: &str,
     ) -> Result<super::DriverResult, DatabaseError> {
+        let map_error = self.error_mapper();
         let rows_affected = if let Some(transaction) = &self.transaction {
-            transaction.execute(sql, ()).await.map_err(map_error)?
+            transaction.execute(sql, ()).await.map_err(|error| map_error(error))?
         } else {
-            self.connection.execute(sql, ()).await.map_err(map_error)?
+            self.connection.execute(sql, ()).await.map_err(|error| map_error(error))?
         };
         Ok(super::DriverResult {
             rows_affected,
@@ -119,9 +144,9 @@ impl TursoConn {
     ) -> Result<super::DriverResult, DatabaseError> {
         let encoded = encode_params(params, time_precision)?;
         let rows_affected = if let Some(transaction) = &self.transaction {
-            transaction.execute(sql, encoded).await.map_err(map_error)?
+            transaction.execute(sql, encoded).await.map_err(|error| map_error(error))?
         } else {
-            self.connection.execute(sql, encoded).await.map_err(map_error)?
+            self.connection.execute(sql, encoded).await.map_err(|error| map_error(error))?
         };
         Ok(super::DriverResult {
             rows_affected,
@@ -136,14 +161,15 @@ impl TursoConn {
         params: &[Value<'static>],
         time_precision: u8,
     ) -> Result<Vec<libsql::Row>, DatabaseError> {
+        let map_error = self.error_mapper();
         let encoded = encode_params(params, time_precision)?;
         let mut rows = if let Some(transaction) = &self.transaction {
-            transaction.query(sql, encoded).await.map_err(map_error)?
+            transaction.query(sql, encoded).await.map_err(|error| map_error(error))?
         } else {
-            self.connection.query(sql, encoded).await.map_err(map_error)?
+            self.connection.query(sql, encoded).await.map_err(|error| map_error(error))?
         };
         let mut result = Vec::new();
-        while let Some(row) = rows.next().await.map_err(map_error)? {
+        while let Some(row) = rows.next().await.map_err(|error| map_error(error))? {
             result.push(row);
         }
         Ok(result)
@@ -156,13 +182,14 @@ impl TursoConn {
         params: &[Value<'static>],
         time_precision: u8,
     ) -> Result<Option<libsql::Row>, DatabaseError> {
+        let map_error = self.error_mapper();
         let encoded = encode_params(params, time_precision)?;
         let mut rows = if let Some(transaction) = &self.transaction {
-            transaction.query(sql, encoded).await.map_err(map_error)?
+            transaction.query(sql, encoded).await.map_err(|error| map_error(error))?
         } else {
-            self.connection.query(sql, encoded).await.map_err(map_error)?
+            self.connection.query(sql, encoded).await.map_err(|error| map_error(error))?
         };
-        rows.next().await.map_err(map_error)
+        rows.next().await.map_err(|error| map_error(error))
     }
 
     /// Fetch statement result sets using libSQL's remote batch protocol.
@@ -174,15 +201,16 @@ impl TursoConn {
         params: &[Value<'static>],
         time_precision: u8,
     ) -> Result<Vec<Vec<libsql::Row>>, DatabaseError> {
+        let map_error = self.error_mapper();
         if !params.is_empty() {
             return Err(DatabaseError::Encode(
                 "Turso multi-statement batches do not support bound parameters; split the statements and bind each separately".into(),
             ));
         }
         let mut batch = if let Some(transaction) = &self.transaction {
-            transaction.execute_batch(sql).await.map_err(map_error)?
+            transaction.execute_batch(sql).await.map_err(|error| map_error(error))?
         } else {
-            self.connection.execute_batch(sql).await.map_err(map_error)?
+            self.connection.execute_batch(sql).await.map_err(|error| map_error(error))?
         };
         let mut sets = Vec::new();
         while let Some(statement_rows) = batch.next_stmt_row() {
@@ -191,7 +219,7 @@ impl TursoConn {
                 continue;
             };
             let mut result = Vec::new();
-            while let Some(row) = rows.next().await.map_err(map_error)? {
+            while let Some(row) = rows.next().await.map_err(|error| map_error(error))? {
                 result.push(row);
             }
             sets.push(result);
@@ -224,11 +252,12 @@ impl TursoConn {
         params: &[Value<'static>],
         time_precision: u8,
     ) -> Result<Vec<String>, DatabaseError> {
+        let map_error = self.error_mapper();
         let encoded = encode_params(params, time_precision)?;
         let rows = if let Some(transaction) = &self.transaction {
-            transaction.query(sql, encoded).await.map_err(map_error)?
+            transaction.query(sql, encoded).await.map_err(|error| map_error(error))?
         } else {
-            self.connection.query(sql, encoded).await.map_err(map_error)?
+            self.connection.query(sql, encoded).await.map_err(|error| map_error(error))?
         };
         Ok((0..rows.column_count())
             .map(|index| rows.column_name(index).unwrap_or("").to_owned())
