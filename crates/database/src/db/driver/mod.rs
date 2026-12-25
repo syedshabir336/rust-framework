@@ -24,8 +24,6 @@ use std::hash::{Hash, Hasher};
 
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
-#[cfg(feature = "database-turso")]
-use futures_util::{StreamExt as _, TryStreamExt as _};
 
 #[cfg(feature = "database-turso")]
 use self::turso_row::TursoRow;
@@ -660,8 +658,7 @@ impl DriverConn {
             #[cfg(feature = "database-turso")]
             Self::Turso(conn) => {
                 let rows = conn.query_stream(sql, params, time_precision).await?;
-                let decoded = rows.map_ok(|row| TursoRow::try_from(row).map(DriverRow::Turso))
-                    .map(|result| result.and_then(|row| row));
+                let decoded = rows.map(|row| row.and_then(|row| TursoRow::try_from(row).map(DriverRow::Turso)));
                 Ok(Box::pin(decoded) as BoxStream<'a, Result<DriverRow, DatabaseError>>)
             },
         }
