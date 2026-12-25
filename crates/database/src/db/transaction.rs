@@ -1077,7 +1077,9 @@ impl ForeignKeysOff {
 #[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 async fn fk_enabled(conn: &mut DriverConn, driver: Driver) -> Result<bool> {
     let sql = match driver {
-        Driver::Sqlite | Driver::Turso => "PRAGMA foreign_keys",
+        Driver::Sqlite => "PRAGMA foreign_keys",
+        #[cfg(feature = "database-turso")]
+        Driver::Turso => "PRAGMA foreign_keys",
         Driver::MySql | Driver::MariaDb => "SELECT CAST(@@foreign_key_checks AS SIGNED)",
         Driver::Postgres => return Ok(false),
         
@@ -1093,8 +1095,12 @@ async fn fk_enabled(conn: &mut DriverConn, driver: Driver) -> Result<bool> {
 #[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 async fn fk_set(conn: &mut DriverConn, driver: Driver, enabled: bool) -> Result<()> {
     let sql = match (driver, enabled) {
-        (Driver::Sqlite | Driver::Turso, true) => "PRAGMA foreign_keys = ON",
-        (Driver::Sqlite | Driver::Turso, false) => "PRAGMA foreign_keys = OFF",
+        (Driver::Sqlite, true) => "PRAGMA foreign_keys = ON",
+        #[cfg(feature = "database-turso")]
+        (Driver::Turso, true) => "PRAGMA foreign_keys = ON",
+        (Driver::Sqlite, false) => "PRAGMA foreign_keys = OFF",
+        #[cfg(feature = "database-turso")]
+        (Driver::Turso, false) => "PRAGMA foreign_keys = OFF",
         (Driver::MySql | Driver::MariaDb, true) => "SET foreign_key_checks = 1",
         (Driver::MySql | Driver::MariaDb, false) => "SET foreign_key_checks = 0",
         (Driver::Postgres, _) => return Ok(()),
