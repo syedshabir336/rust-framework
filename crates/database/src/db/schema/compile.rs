@@ -997,7 +997,7 @@ impl Parameters for Literals {
             (SqlDialect::MariaDb, Literal::Text(text)) if self.expression => expression_text(&text),
             (_, Literal::Integer(value)) if !self.expression => Ok(value.to_string()),
             (_, Literal::Float(value)) if !self.expression && value.is_finite() => Ok(value.to_string()),
-            (_, literal) => Ok(escape(driver, literal)?.as_str().to_owned()),
+            (_, literal) => Ok(escape(driver.driver(), literal)?.as_str().to_owned()),
         });
         match written {
             Ok(literal) => sql.push_str(&literal),
@@ -1066,7 +1066,7 @@ fn current_timestamp(driver: SqlDialect, kind: &Type) -> String {
 
 /// The sequence PostgreSQL creates for a serial column, in its table's schema.
 fn sequence(driver: SqlDialect, table: &TableName, column: &str) -> String {
-    table.in_schema(driver, &format!("{}_{column}_seq", table.name))
+    table.in_schema(driver.driver(), &format!("{}_{column}_seq", table.name))
 }
 
 const fn postgres_integer(size: IntegerSize) -> &'static str {
