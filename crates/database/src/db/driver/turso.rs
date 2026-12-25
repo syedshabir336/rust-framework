@@ -15,7 +15,6 @@ pub(crate) struct TursoConn {
     _database: libsql::Database,
     connection: libsql::Connection,
     transaction: Option<libsql::Transaction>,
-    broken: bool,
 }
 
 impl TursoConn {
@@ -46,13 +45,11 @@ impl TursoConn {
             _database: database,
             connection,
             transaction: None,
-            broken: false,
         })
     }
 
     /// Check that the remote endpoint can execute a trivial read.
     pub(crate) async fn ping(&mut self) -> Result<(), DatabaseError> {
-        if self.broken { return Err(DatabaseError::Io(std::io::Error::new(std::io::ErrorKind::NotConnected, "Turso connection is no longer usable"))); }
         let mut rows = if let Some(transaction) = &self.transaction {
             transaction.query("SELECT 1", ()).await.map_err(map_error)?
         } else {
@@ -83,8 +80,6 @@ impl TursoConn {
     }
 
     /// Whether the underlying connection is currently in autocommit mode.
-    pub(crate) fn is_closed(&self) -> bool { self.broken }
-
     pub(crate) fn is_autocommit(&self) -> bool {
         self.transaction.is_none()
     }
