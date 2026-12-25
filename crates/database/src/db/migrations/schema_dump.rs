@@ -17,7 +17,7 @@ use crate::config::database::MySqlOptions;
 use crate::config::database::PostgresOptions;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use crate::config::database::SslMode;
-#[cfg(feature = "database-sqlite")]
+#[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
 use crate::db::AssertSqlSafe;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use crate::db::driver::DatabaseError;
@@ -243,15 +243,22 @@ async fn dump_sqlite(connection: &Connection, migration_data: bool) -> Result<Ve
     schema.push('\n');
 
     if migration_data {
-        let client = Client::sqlite(connection)?;
-        let rows = client.run("sqlite3", &[".dump 'migrations'"], None).await?;
-        let insert = regex::Regex::new(r"(?i)^\s*(--|INSERT\s)").expect("the pattern is valid");
-        for line in String::from_utf8_lossy(&rows)
-            .lines()
-            .filter(|line| insert.is_match(line))
+        #[cfg(feature = "database-sqlite")]
         {
-            schema.push_str(line);
-            schema.push('\n');
+            let client = Client::sqlite(connection)?;
+            let rows = client.run("sqlite3", &[".dump 'migrations'"], None).await?;
+            let insert = regex::Regex::new(r"(?i)^\s*(--|INSERT\s)").expect("the pattern is valid");
+            for line in String::from_utf8_lossy(&rows)
+                .lines()
+                .filter(|line| insert.is_match(line))
+            {
+                schema.push_str(line);
+                schema.push('\n');
+            }
+        }
+        #[cfg(not(feature = "database-sqlite"))]
+        {
+            return Err(crate::error::fail("Turso schema dumps with migration data are not supported yet"));
         }
     }
 
