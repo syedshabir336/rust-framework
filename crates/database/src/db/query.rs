@@ -720,8 +720,8 @@ impl<'c> Query<'c> {
 
     /// Run an insert on the writer and return the integer ID of the row it created.
     ///
-    /// On PostgreSQL and SQLite, add `RETURNING id` with exactly one integer column. On MySQL and
-    /// MariaDB, leave it off, and the ID comes from the auto-increment column.
+    /// On PostgreSQL and SQLite, add `RETURNING id` with exactly one integer column. On MySQL,
+    /// MariaDB and Turso, leave it off, and the ID comes from the connection.
     ///
     /// # Errors
     ///
@@ -733,7 +733,12 @@ impl<'c> Query<'c> {
             QueryState::Failed(error) => return Err(error.clone()),
         };
 
-        if matches!(driver, Driver::MySql | Driver::MariaDb) {
+        if matches!(driver, Driver::MySql | Driver::MariaDb) || {
+            #[cfg(feature = "database-turso")]
+            { driver == Driver::Turso }
+            #[cfg(not(feature = "database-turso"))]
+            { false }
+        } {
             return self.insert().await?.last_insert_id();
         }
 
