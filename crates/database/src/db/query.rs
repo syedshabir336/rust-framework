@@ -417,7 +417,9 @@ impl<'c> Query<'c> {
                 Driver::Postgres => {
                     write!(sql, "${}", ready.bindings.len() + 1).expect("writing to a String cannot fail");
                 }
-                Driver::MySql | Driver::MariaDb | Driver::Sqlite | Driver::Turso => sql.push('?'),
+                Driver::MySql | Driver::MariaDb | Driver::Sqlite => sql.push('?'),
+                #[cfg(feature = "database-turso")]
+                Driver::Turso => sql.push('?'),
             }
         }
         self.bind(value)
@@ -1287,6 +1289,7 @@ pub(super) fn span(driver: Driver, sql: &str) -> tracing::Span {
         Driver::MariaDb => "mariadb",
         Driver::MySql => "mysql",
         Driver::Sqlite => "sqlite",
+        #[cfg(feature = "database-turso")]
         Driver::Turso => "turso",
     };
     let span = tracing::debug_span!(
