@@ -59,13 +59,7 @@ impl TursoConn {
 
     fn error_mapper(&self) -> impl Fn(libsql::Error) -> DatabaseError + 'static {
         let broken = Arc::clone(&self.broken);
-        move |error| {
-            let mapped = map_error(error);
-            if mapped.is_lost_connection() {
-                broken.store(true, Ordering::Release);
-            }
-            mapped
-        }
+        move |error| map_error_with_state(error, &broken)
     }
 
     /// Check that the remote endpoint can execute a trivial read.
@@ -275,6 +269,14 @@ impl TursoConn {
     }
 }
 
+fn map_error_with_state(error: libsql::Error, broken: &AtomicBool) -> DatabaseError {
+    let mapped = map_error(error);
+    if mapped.is_lost_connection() {
+        broken.store(true, Ordering::Release);
+    }
+    mapped
+}
+
 fn map_error(error: libsql::Error) -> DatabaseError {
     // Keep provider details private: error text may contain request metadata or credentials.
     // Classify known transport/session failures so the pool will not recycle this lease.
@@ -371,6 +373,17 @@ pub(crate) fn encode_params(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_remote_sessions_mark_the_physical_connection_broken() {
+        let broken = AtomicBool::new(false);
+        let error = map_error_with_state(
+            libsql::Error::ConnectionFailed("connection reset".into()),
+            &broken,
+        );
+        assert!(error.is_lost_connection());
+        assert!(broken.load(Ordering::Acquire));
+    }
 
     #[test]
     fn classifies_lost_remote_sessions_for_pool_invalidation() {
