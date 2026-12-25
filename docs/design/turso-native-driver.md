@@ -140,3 +140,49 @@ These API notes do not establish that every framework operation is already
 supported. In particular, verify statement/row ownership and `Send`
 requirements against the framework's boxed cursor stream before implementing
 the stream adapter.
+
+
+## Additional dispatch and dialect integration points
+
+The driver enum is declared in `crates/database/src/db.rs`, not in the
+driver adapter module. Adding a distinct `Driver::Turso` also requires updating
+its display name and every exhaustive match that selects SQL dialect behavior.
+Turso is SQLite-compatible at the SQL level but is a distinct transport and
+runtime backend; keep the driver identity distinct while documenting the
+specific SQL grammar it supports.
+
+The `DriverConn` and `DriverRow` enums live in
+`crates/database/src/db/driver/mod.rs`. Every method on `DriverConn` is an
+exhaustive dispatch point. The implementation must audit the full enum and
+all methods rather than adding only the connect/query path. The database
+manager in `crates/database/src/db.rs` resolves the selected driver when
+registering connections, so `DriverOptions::detect_driver` must identify
+Turso even when the feature is disabled only if the intended behavior is to
+report a clear disabled-driver error; it must never silently select SQLite.
+
+The framework's SQL dialect decisions are keyed by `Driver`. Before claiming
+Turso compatibility, audit at least schema grammar, generated placeholders,
+insert-returning behavior, conflict clauses, JSON/vector expressions,
+migration introspection, and schema dumps. Reuse SQLite SQL only for
+statements proven compatible with Turso/libSQL, not merely because both use
+SQLite file formats.
+
+## First vertical slice and stop conditions
+
+The first code PR should be deliberately narrow but compile-complete:
+
+1. Add `database-turso` as an opt-in feature, a secret-redacting typed
+   `TursoOptions`, and `Source::Turso`.
+2. Parse `libsql://` with an explicit authentication-token source; never
+   accept a token in a diagnostic string or expose it through `Debug`.
+3. Add `Driver::Turso` and resolve remote options, while rejecting host
+   overrides, read/write endpoint overrides, and password-provider usage
+   until those semantics are implemented.
+4. Add a minimal native `libsql` connection adapter and tests for connect,
+   ping, simple execute/query, and token redaction before adding it to the
+   public facade feature graph.
+
+Do not merge a public feature that stops at configuration parsing. If the
+initial adapter cannot implement the existing connection contract, keep the
+feature private/experimental and return explicit unsupported-operation errors
+rather than silently emulating another backend.
