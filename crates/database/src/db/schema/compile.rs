@@ -27,6 +27,7 @@ pub(crate) enum Step {
 }
 
 pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
+    let driver = driver.sql_dialect();
     let mut ddl = Ddl {
         driver,
         steps: Vec::new(),
