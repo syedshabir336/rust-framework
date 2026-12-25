@@ -41,3 +41,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check feature combination
         run: cargo check --no-default-features --features "${{ matrix.features }}"
+      - name: Compile database test targets
+        run: cargo test -p laravel-rust-database --no-run --no-default-features --features "${{ matrix.features }}"
