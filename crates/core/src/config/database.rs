@@ -1335,3 +1335,26 @@ impl fmt::Debug for Host {
         }
     }
 }
+
+
+#[cfg(all(test, feature = "database-turso"))]
+mod turso_config_tests {
+    use super::{ConnectionConfig, Source, TursoOptions};
+
+    #[test]
+    fn turso_credentials_are_redacted_from_debug_output() {
+        let options = TursoOptions::new(
+            "libsql://example.turso.io?authToken=url-secret",
+            "token-secret",
+        );
+
+        let options_debug = format!("{options:?}");
+        let source_debug = format!("{:?}", Source::Turso(options.clone()));
+        let connection_debug = format!("{:?}", ConnectionConfig::turso(options));
+
+        for diagnostic in [options_debug, source_debug, connection_debug] {
+            assert!(!diagnostic.contains("url-secret"));
+            assert!(!diagnostic.contains("token-secret"));
+        }
+    }
+}
