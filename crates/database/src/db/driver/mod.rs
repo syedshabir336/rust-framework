@@ -24,6 +24,8 @@ use std::hash::{Hash, Hasher};
 
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
+#[cfg(feature = "database-turso")]
+use futures_util::{StreamExt as _, TryStreamExt as _};
 
 use crate::db::Value;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
