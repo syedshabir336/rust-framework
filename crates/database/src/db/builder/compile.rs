@@ -197,7 +197,7 @@ impl Parameters for Vec<Value<'static>> {
 /// The compiler writes text and values together, so placeholders and bindings can't fall out of
 /// order.
 struct Compiler<'p> {
-    driver: Driver,
+    driver: SqlDialect,
     sql: String,
     parameters: &'p mut dyn Parameters,
     pending_vectors: Option<&'p mut Vec<PendingVector>>,
