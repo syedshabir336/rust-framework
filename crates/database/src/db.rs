@@ -111,7 +111,27 @@ pub enum Driver {
     Turso,
 }
 
+/// SQL dialect used to compile statements. Turso shares SQLite's SQL dialect without enabling the local SQLite driver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SqlDialect {
+    Postgres,
+    MySql,
+    MariaDb,
+    Sqlite,
+}
+
 impl Driver {
+    pub(crate) const fn sql_dialect(self) -> SqlDialect {
+        match self {
+            Self::Postgres => SqlDialect::Postgres,
+            Self::MySql => SqlDialect::MySql,
+            Self::MariaDb => SqlDialect::MariaDb,
+            Self::Sqlite => SqlDialect::Sqlite,
+            #[cfg(feature = "database-turso")]
+            Self::Turso => SqlDialect::Sqlite,
+        }
+    }
+
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Postgres => "PostgreSQL",
@@ -125,17 +145,19 @@ impl Driver {
 
     /// Whether an insert can return the row it inserted, with `returning`. MariaDB can from 10.5,
     /// and the bundled SQLite from 3.35.
-    /// SQL dialect used by Turso/libSQL for framework-generated statements.
-    pub(crate) const fn sql_dialect(self) -> Self {
-        match self {
-            #[cfg(feature = "database-turso")]
-            Self::Turso => Self::Sqlite,
-            driver => driver,
-        }
-    }
-
     pub(crate) const fn returns_inserted_rows(self) -> bool {
         !matches!(self, Self::MySql)
+    }
+}
+
+impl SqlDialect {
+    pub(crate) const fn driver(self) -> Driver {
+        match self {
+            Self::Postgres => Driver::Postgres,
+            Self::MySql => Driver::MySql,
+            Self::MariaDb => Driver::MariaDb,
+            Self::Sqlite => Driver::Sqlite,
+        }
     }
 }
 
