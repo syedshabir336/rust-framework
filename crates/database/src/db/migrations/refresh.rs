@@ -376,7 +376,7 @@ impl Database {
 
     /// The name of the slots' lock files, unique to the driver and the database's name or path.
     fn key(&self) -> String {
-        let identity = match self {
+        let identity: String = match self {
             #[cfg(feature = "database-postgres")]
             Self::Postgres(_, name) => format!("postgres:{name}"),
             #[cfg(feature = "database-mysql")]
