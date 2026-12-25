@@ -250,7 +250,7 @@ impl QueryResult {
         self.0.rows_affected
     }
 
-    /// Return the last inserted row ID, on MySQL, MariaDB, and SQLite.
+    /// Return the last inserted row ID, on MySQL, MariaDB, SQLite, and Turso.
     ///
     /// Returns `Ok(None)` on PostgreSQL (use `RETURNING`), and on MySQL when no auto-increment ID
     /// was generated.
