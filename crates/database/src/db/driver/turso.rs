@@ -342,6 +342,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn classifies_lost_remote_sessions_for_pool_invalidation() {
+        let error = map_error(libsql::Error::ConnectionFailed("connection reset".into()));
+        assert!(error.is_lost_connection());
+
+        let error = map_error(libsql::Error::SqliteFailure(1, "constraint failed".into()));
+        assert!(!error.is_lost_connection());
+    }
+
+    #[test]
     fn encodes_null_and_scalar_values() {
         let values = [
             Value::Boolean(None),
