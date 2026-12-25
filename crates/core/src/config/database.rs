@@ -253,6 +253,15 @@ impl ConnectionConfig {
         Self::from_source(Source::Sqlite(options))
     }
 
+    /// Returns a remote Turso connection that uses typed options.
+    ///
+    /// Authentication tokens are redacted from `Debug` output.
+    #[cfg(feature = "database-turso")]
+    #[must_use]
+    pub const fn turso(options: TursoOptions) -> Self {
+        Self::from_source(Source::Turso(options))
+    }
+
     /// Returns a PostgreSQL connection that uses typed options.
     ///
     /// ```
@@ -572,6 +581,35 @@ impl fmt::Debug for ConnectionConfig {
 /// let mut connection = ConnectionConfig::new("sqlite::memory:");
 /// connection.source = Source::Url("postgres://app:secret@localhost/app".into());
 /// ```
+/// Connection options for a remote Turso/libSQL database.
+///
+/// The URL and authentication token are both treated as secrets in diagnostic output.
+#[cfg(feature = "database-turso")]
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct TursoOptions {
+    /// Remote libSQL URL, normally beginning with `libsql://`.
+    pub url: String,
+    /// Authentication token issued for the database.
+    pub auth_token: String,
+}
+
+#[cfg(feature = "database-turso")]
+impl TursoOptions {
+    /// Creates remote Turso options from a database URL and authentication token.
+    #[must_use]
+    pub fn new(url: impl Into<String>, auth_token: impl Into<String>) -> Self {
+        Self { url: url.into(), auth_token: auth_token.into() }
+    }
+}
+
+#[cfg(feature = "database-turso")]
+impl fmt::Debug for TursoOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TursoOptions([redacted])")
+    }
+}
+
 #[allow(
     clippy::large_enum_variant,
     reason = "fires only for some driver features; settings are built once at boot, so boxing would only cost callers"
@@ -581,6 +619,9 @@ impl fmt::Debug for ConnectionConfig {
 pub enum Source {
     /// A URL, such as `postgres://app:secret@localhost/app`, including any credentials.
     Url(String),
+    /// Typed remote Turso/libSQL connection options.
+    #[cfg(feature = "database-turso")]
+    Turso(TursoOptions),
     /// Typed SQLite options, such as the file, pragmas, and connection settings.
     #[cfg(feature = "database-sqlite")]
     Sqlite(SqliteOptions),
@@ -1189,6 +1230,8 @@ impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let variant = match self {
             Self::Url(_) => "Url",
+            #[cfg(feature = "database-turso")]
+            Self::Turso(_) => "Turso",
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(_) => "Sqlite",
             #[cfg(feature = "database-postgres")]
