@@ -580,7 +580,10 @@ impl<'a> Schema<'a> {
         Box::pin(async move {
             let driver = on.driver();
             let mut indexes = indexes(&mut on, driver, &table, location).await?;
-            if matches!(driver, Driver::Sqlite) && !indexes.iter().any(|index| index.primary) {\n                #[cfg(feature = "database-turso")]\n                let is_turso = driver == Driver::Turso;\n                #[cfg(not(feature = "database-turso"))]\n                let is_turso = false;\n                if is_turso { /* Turso reports primary keys through its SQLite-compatible index list. */ }
+            let sqlite_compatible = driver == Driver::Sqlite;
+            #[cfg(feature = "database-turso")]
+            let sqlite_compatible = sqlite_compatible || driver == Driver::Turso;
+            if sqlite_compatible && !indexes.iter().any(|index| index.primary) {
                 let primary = rowid_key(&mut on, &table, location).await?;
                 if !primary.is_empty() {
                     indexes.push(Index {
