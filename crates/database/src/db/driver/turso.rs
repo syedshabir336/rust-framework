@@ -257,8 +257,6 @@ fn map_error(error: libsql::Error) -> DatabaseError {
         "transaction has been lost",
         "connection closed",
         "failed to connect",
-        "request timed out",
-        "timed out",
     ]
     .iter()
     .any(|needle| message.contains(needle));
