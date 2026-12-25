@@ -204,9 +204,15 @@ impl TursoConn {
     ) -> Result<Vec<Vec<libsql::Row>>, DatabaseError> {
         let map_error = self.error_mapper();
         if !params.is_empty() {
-            return Err(DatabaseError::Encode(
-                "Turso multi-statement batches do not support bound parameters; split the statements and bind each separately".into(),
-            ));
+            // libSQL's batch endpoint has no parameter API. A single parameterized statement
+            // can still use the ordinary query endpoint and is represented as one result set.
+            let normalized = sql.trim_end().strip_suffix(';').unwrap_or(sql.trim_end());
+            if normalized.contains(';') {
+                return Err(DatabaseError::Encode(
+                    "Turso multi-statement batches do not support bound parameters".into(),
+                ));
+            }
+            return self.query_all(sql, params, time_precision).await.map(|rows| vec![rows]);
         }
         let mut batch = if let Some(transaction) = &self.transaction {
             transaction.execute_batch(sql).await.map_err(|error| map_error(error))?
@@ -225,7 +231,6 @@ impl TursoConn {
             }
             sets.push(result);
         }
-        let _ = time_precision;
         Ok(sets)
     }
 
