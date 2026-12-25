@@ -21,6 +21,7 @@ use crate::config::database::SslMode;
 use crate::db::AssertSqlSafe;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use crate::db::driver::DatabaseError;
+#[cfg(any(feature = "database-postgres", feature = "database-mysql", feature = "database-sqlite"))]
 use crate::db::driver::DriverOptions;
 use crate::db::{Connection, Driver};
 
@@ -125,7 +126,6 @@ impl SchemaFile {
         &self.contents
     }
 
-    #[cfg(feature = "database-postgres")]
     fn is_sql(&self) -> bool {
         self.path.extension().is_some_and(|extension| extension == "sql")
     }
