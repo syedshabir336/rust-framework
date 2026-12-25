@@ -57,7 +57,7 @@ impl TursoConn {
         self.broken.load(Ordering::Acquire)
     }
 
-    fn error_mapper(&self) -> impl Fn(libsql::Error) -> DatabaseError {
+    fn error_mapper(&self) -> impl Fn(libsql::Error) -> DatabaseError + 'static {
         let broken = Arc::clone(&self.broken);
         move |error| {
             let mapped = map_error(error);
