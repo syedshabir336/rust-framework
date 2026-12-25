@@ -152,6 +152,8 @@ impl Table {
         let now = system_timestamp();
         match connection.driver() {
             DatabaseDriver::Postgres | DatabaseDriver::Sqlite => self.reserve_returning(queue, now).await,
+            #[cfg(feature = "database-turso")]
+            DatabaseDriver::Turso => self.reserve_returning(queue, now).await,
             DatabaseDriver::MySql | DatabaseDriver::MariaDb => self.reserve_locked(connection, queue, now).await,
         }
     }
