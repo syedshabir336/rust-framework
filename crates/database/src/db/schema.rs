@@ -250,7 +250,7 @@ impl<'a> Schema<'a> {
             ));
         };
         let joined = connection.joined(None)?.is_some();
-        match connection.driver() {
+        match connection.driver().sql_dialect() {
             #[cfg(feature = "database-postgres")]
             Driver::Postgres if !joined => {
                 let mut tx = connection.begin().await?;
@@ -269,9 +269,9 @@ impl<'a> Schema<'a> {
                 let checks = ("SET FOREIGN_KEY_CHECKS = 0", "SET FOREIGN_KEY_CHECKS = 1");
                 in_transaction(connection, checks, Verify::Nothing, callback).await
             }
-            #[cfg(feature = "database-sqlite")]
+            #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
             Driver::Sqlite if !joined => without_checks(connection, Verify::References, callback).await,
-            #[cfg(feature = "database-sqlite")]
+            #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
             Driver::Sqlite => {
                 let checks = ("PRAGMA defer_foreign_keys = ON", "PRAGMA defer_foreign_keys = OFF");
                 in_transaction(connection, checks, Verify::References, callback).await
@@ -280,7 +280,8 @@ impl<'a> Schema<'a> {
                 all(
                     feature = "database-postgres",
                     feature = "database-mysql",
-                    feature = "database-sqlite"
+                    feature = "database-sqlite",
+                    feature = "database-turso"
                 ),
                 expect(unreachable_patterns, reason = "every driver is enabled")
             )]
@@ -388,12 +389,12 @@ impl<'a> IntoFuture for Change<'a> {
         Box::pin(async move {
             let steps = compile::plan(on.driver(), &operation).map_err(|error| error.at(location))?;
             match on {
-                On::Connection(connection) if connection.driver() == Driver::Sqlite => {
+                On::Connection(connection) if connection.driver().sql_dialect() == Driver::Sqlite => {
                     transaction(connection, async |tx| sqlite_steps(tx, location, steps).await)
                         .await
                         .map_err(|error| error.at(location))
                 }
-                On::Transaction(tx) if tx.driver() == Driver::Sqlite => sqlite_steps(tx, location, steps).await,
+                On::Transaction(tx) if tx.driver().sql_dialect() == Driver::Sqlite => sqlite_steps(tx, location, steps).await,
                 mut on => {
                     for step in steps {
                         let Step::Sql(sql) = step else {
@@ -416,8 +417,8 @@ pub(super) async fn transaction<T>(
     connection: &Connection,
     callback: impl AsyncFnOnce(&mut Transaction<'_>) -> Result<T>,
 ) -> Result<T> {
-    match connection.driver() {
-        #[cfg(feature = "database-sqlite")]
+    match connection.driver().sql_dialect() {
+        #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
         Driver::Sqlite => without_checks(connection, Verify::References, callback).await,
         _ => connection.transaction(callback).await,
     }
@@ -432,7 +433,7 @@ enum Verify {
 
 /// Run `callback` in a transaction on a connection whose foreign key checks are off, then turn
 /// them back on.
-#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
 async fn without_checks<T>(
     connection: &Connection,
     verify: Verify,
