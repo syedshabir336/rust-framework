@@ -142,6 +142,7 @@ impl TursoConn {
         params: &[Value<'static>],
         time_precision: u8,
     ) -> Result<super::DriverResult, DatabaseError> {
+        let map_error = self.error_mapper();
         let encoded = encode_params(params, time_precision)?;
         let rows_affected = if let Some(transaction) = &self.transaction {
             transaction.execute(sql, encoded).await.map_err(|error| map_error(error))?
@@ -228,7 +229,6 @@ impl TursoConn {
         Ok(sets)
     }
 
-    /// Open a true remote row stream. Rows are fetched as the consumer advances.
     /// Return a row stream through the framework API.
     ///
     /// libsql 0.10's public Connection API materializes remote query results in Rows;
