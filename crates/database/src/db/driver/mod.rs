@@ -366,6 +366,30 @@ impl DriverConn {
         })
     }
 
+    pub(crate) async fn begin_transaction(&mut self) -> Result<(), DatabaseError> {
+        match self {
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => conn.begin_transaction().await,
+            _ => Err(DatabaseError::Protocol("native transactions are only dispatched here for Turso".into())),
+        }
+    }
+
+    pub(crate) async fn commit_transaction(&mut self) -> Result<(), DatabaseError> {
+        match self {
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => conn.commit_transaction().await,
+            _ => Err(DatabaseError::Protocol("native transactions are only dispatched here for Turso".into())),
+        }
+    }
+
+    pub(crate) async fn rollback_transaction(&mut self) -> Result<(), DatabaseError> {
+        match self {
+            #[cfg(feature = "database-turso")]
+            Self::Turso(conn) => conn.rollback_transaction().await,
+            _ => Err(DatabaseError::Protocol("native transactions are only dispatched here for Turso".into())),
+        }
+    }
+
     pub(crate) fn transaction_active(&mut self) -> BoxFuture<'_, Result<bool, DatabaseError>> {
         Box::pin(async move {
             if self.is_closed() {
