@@ -27,6 +27,9 @@ use futures_util::stream::BoxStream;
 #[cfg(feature = "database-turso")]
 use futures_util::{StreamExt as _, TryStreamExt as _};
 
+#[cfg(feature = "database-turso")]
+use self::turso_row::TursoRow;
+
 use crate::db::Value;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use crate::numeric::Decimal;
