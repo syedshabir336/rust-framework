@@ -1,8 +1,7 @@
 //! Remote Turso/libSQL connection bootstrap.
 //!
 //! This module owns the remote database handle for as long as its physical connection is alive.
-//! It is intentionally not exposed through `DriverConn` until the remaining row/parameter and
-//! transaction semantics have been implemented.
+//! The shared driver dispatch owns this adapter for the lifetime of a pooled connection.
 
 use crate::config::database::TursoOptions;
 use crate::db::Value;
