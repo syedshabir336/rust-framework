@@ -212,6 +212,8 @@ impl DatabaseError {
                 matches!(server.mysql_errno, Some(1020 | 1205 | 1213))
             }
             Driver::Sqlite => matches!(server.kind, ErrorKind::Busy | ErrorKind::Locked),
+            #[cfg(feature = "database-turso")]
+            Driver::Turso => false,
         }
     }
 
@@ -222,6 +224,8 @@ impl DatabaseError {
                 .as_server_error()
                 .is_some_and(|server| matches!(server.mysql_errno, Some(1020 | 1206 | 1213))),
             Driver::Postgres | Driver::Sqlite => false,
+            #[cfg(feature = "database-turso")]
+            Driver::Turso => false,
         }
     }
 
