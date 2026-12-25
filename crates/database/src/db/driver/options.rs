@@ -146,13 +146,20 @@ impl DriverOptions {
 
     /// Returns whether two sources target the same underlying driver engine (MySQL and MariaDB share one).
     pub(crate) const fn same_backend(a: Driver, b: Driver) -> bool {
-        matches!(
+        let same = matches!(
             (a, b),
             (Driver::Postgres, Driver::Postgres)
                 | (Driver::Sqlite, Driver::Sqlite)
-                | (Driver::Turso, Driver::Turso)
                 | (Driver::MySql | Driver::MariaDb, Driver::MySql | Driver::MariaDb)
-        )
+        );
+        #[cfg(feature = "database-turso")]
+        {
+            same || matches!((a, b), (Driver::Turso, Driver::Turso))
+        }
+        #[cfg(not(feature = "database-turso"))]
+        {
+            same
+        }
     }
 
     /// The server and user the connection logs in to, and its password, which a password provider
