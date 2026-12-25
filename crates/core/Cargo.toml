@@ -21,6 +21,7 @@ database = []
 database-mysql = ["database"]
 database-postgres = ["database"]
 database-sqlite = ["database"]
+database-turso = ["database"]
 inertia = []
 opentelemetry = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:tracing-opentelemetry"]
 
