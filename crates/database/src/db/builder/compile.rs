@@ -13,7 +13,7 @@ use super::{Direction, JoinKind, Lock, Select, Strength, Wait};
 use crate::Result;
 use crate::db::driver::error::UPSERT_MISMATCH;
 use crate::db::identifier::push_quoted;
-use crate::db::{Driver, Value};
+use crate::db::{Driver, SqlDialect, Value};
 
 /// A text vector binding awaiting embedding right before the query executes.
 #[derive(Clone, Debug)]
@@ -157,6 +157,7 @@ pub(crate) enum Fragment<'a> {
 
 /// Write a fragment, such as a column's default or a check constraint, with its values written by `parameters`.
 pub(crate) fn render(driver: Driver, fragment: Fragment<'_>, parameters: &mut dyn Parameters) -> Result<String> {
+    let driver = driver.sql_dialect();
     let mut compiler = Compiler {
         driver,
         sql: String::new(),
@@ -175,17 +176,17 @@ pub(crate) fn render(driver: Driver, fragment: Fragment<'_>, parameters: &mut dy
 
 /// Where the compiler writes each value: a query binds it as a parameter, and DDL writes it as a literal.
 pub(crate) trait Parameters {
-    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>);
+    fn write(&mut self, driver: SqlDialect, sql: &mut String, value: Value<'static>);
 }
 
 impl Parameters for Vec<Value<'static>> {
-    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) {
+    fn write(&mut self, driver: SqlDialect, sql: &mut String, value: Value<'static>) {
         match driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 self.push(widened(value));
                 let _ = write!(sql, "${}", self.len());
             }
-            Driver::MySql | Driver::MariaDb | Driver::Sqlite => {
+            SqlDialect::MySql | SqlDialect::MariaDb | SqlDialect::Sqlite => {
                 self.push(value);
                 sql.push('?');
             }
@@ -304,7 +305,7 @@ impl Compiler<'_> {
 
     /// SQLite rejects parenthesized union members, so it selects from each as a subquery.
     fn union_member(&mut self, member: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        if self.driver == Driver::Sqlite {
+        if self.driver == SqlDialect::Sqlite {
             self.sql.push_str("select * from ");
         }
         self.parenthesized(member)
@@ -319,7 +320,7 @@ impl Compiler<'_> {
         for (index, order) in orders.iter().enumerate() {
             self.sql.push_str(if index == 0 { " order by " } else { ", " });
             let distance = matches!(order.expr.0, ExprKind::CosineDistance(..));
-            if distance && self.driver == Driver::MariaDb {
+            if distance && self.driver == SqlDialect::MariaDb {
                 self.expr(&order.expr)?;
                 self.sql.push_str(" is null, ");
             }
@@ -334,7 +335,7 @@ impl Compiler<'_> {
                 Direction::Asc => " asc",
                 Direction::Desc => " desc",
             });
-            if distance && self.driver == Driver::Postgres {
+            if distance && self.driver == SqlDialect::Postgres {
                 self.sql.push_str(" nulls last");
             }
         }
@@ -348,9 +349,9 @@ impl Compiler<'_> {
                 let _ = write!(self.sql, " limit {limit}");
             }
             (None, Some(_)) => match self.driver {
-                Driver::Postgres => {}
-                Driver::MySql | Driver::MariaDb => self.sql.push_str(" limit 18446744073709551615"),
-                Driver::Sqlite => self.sql.push_str(" limit -1"),
+                SqlDialect::Postgres => {}
+                SqlDialect::MySql | SqlDialect::MariaDb => self.sql.push_str(" limit 18446744073709551615"),
+                SqlDialect::Sqlite => self.sql.push_str(" limit -1"),
             },
             (None, None) => {}
         }
@@ -365,19 +366,19 @@ impl Compiler<'_> {
     /// A driver that lacks the lock a query asks for takes the next stronger one: `for update` in
     /// place of `for no key update`, and every table's rows in place of some tables' on MariaDB.
     fn lock(&mut self, lock: &Lock) {
-        if self.driver == Driver::Sqlite {
+        if self.driver == SqlDialect::Sqlite {
             return;
         }
         let tables: &[String] = match self.driver {
-            Driver::MariaDb => &[],
+            SqlDialect::MariaDb => &[],
             _ => &lock.tables,
         };
         let plain = lock.wait == Wait::Block && tables.is_empty();
         self.sql.push_str(match (self.driver, lock.strength) {
-            (Driver::Postgres, Strength::NoKeyUpdate) => " for no key update",
+            (SqlDialect::Postgres, Strength::NoKeyUpdate) => " for no key update",
             (_, Strength::Update | Strength::NoKeyUpdate) => " for update",
-            (Driver::Postgres, Strength::Share) => " for share",
-            (Driver::MySql, Strength::Share) if !plain => " for share",
+            (SqlDialect::Postgres, Strength::Share) => " for share",
+            (SqlDialect::MySql, Strength::Share) if !plain => " for share",
             (_, Strength::Share) => " lock in share mode",
         });
         for (index, table) in tables.iter().enumerate() {
@@ -394,7 +395,7 @@ impl Compiler<'_> {
     fn source(&mut self, source: &Source) -> Result<()> {
         match &source.0 {
             SourceKind::Table { name, alias } => {
-                self.sql.push_str(&name.quoted(self.driver));
+                self.sql.push_str(&name.quoted(self.driver.driver()));
                 if let Some(alias) = alias {
                     self.sql.push_str(" as ");
                     self.identifier(alias);
@@ -515,7 +516,7 @@ impl Compiler<'_> {
                 Ok(())
             }
             [(left, right)] => self.compare(left, operator, right),
-            pairs if matches!(self.driver, Driver::Postgres | Driver::Sqlite) => {
+            pairs if matches!(self.driver, SqlDialect::Postgres | SqlDialect::Sqlite) => {
                 let mut operands = Vec::with_capacity(pairs.len());
                 self.sql.push('(');
                 for (index, (left, right)) in pairs.iter().enumerate() {
@@ -582,17 +583,17 @@ impl Compiler<'_> {
         if right.is_null_value() {
             return self.is_null(left, !negated);
         }
-        let mysql = matches!(self.driver, Driver::MySql | Driver::MariaDb);
+        let mysql = matches!(self.driver, SqlDialect::MySql | SqlDialect::MariaDb);
         if mysql && !negated {
             self.sql.push_str("not (");
         }
         let operand = self.compared(left, &[right])?;
         self.sql.push_str(match (self.driver, negated) {
-            (Driver::Postgres, false) => " is distinct from ",
-            (Driver::Postgres, true) => " is not distinct from ",
-            (Driver::Sqlite, false) => " is not ",
-            (Driver::Sqlite, true) => " is ",
-            (Driver::MySql | Driver::MariaDb, _) => " <=> ",
+            (SqlDialect::Postgres, false) => " is distinct from ",
+            (SqlDialect::Postgres, true) => " is not distinct from ",
+            (SqlDialect::Sqlite, false) => " is not ",
+            (SqlDialect::Sqlite, true) => " is ",
+            (SqlDialect::MySql | SqlDialect::MariaDb, _) => " <=> ",
         });
         self.operand(right, operand)?;
         if mysql && !negated {
@@ -608,7 +609,7 @@ impl Compiler<'_> {
                 self.sql.push_str(if negated { "1 = 1" } else { "0 = 1" });
             }
             // MariaDB servers without the fix for MDEV-37640 crash on `json_normalize` in an `in` list...
-            List::Items(items) if self.driver == Driver::MariaDb && items.iter().all(is_json) => {
+            List::Items(items) if self.driver == SqlDialect::MariaDb && items.iter().all(is_json) => {
                 let (operator, connective) = if negated {
                     (Operator::Ne, " and ")
                 } else {
@@ -653,7 +654,7 @@ impl Compiler<'_> {
     fn like(&mut self, expr: &Expr, pattern: &Expr, escape: Escape, case: Case, negated: bool) -> Result<()> {
         let not = if negated { " not" } else { "" };
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 self.cast_operand(expr)?;
                 let operator = match case {
                     Case::Insensitive => "ilike",
@@ -662,7 +663,7 @@ impl Compiler<'_> {
                 let _ = write!(self.sql, "::text{not} {operator} ");
                 self.expr(pattern)?;
             }
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 self.expr(expr)?;
                 // A JSON path reads as binary text, which would compare case-sensitively...
                 if case == Case::Insensitive && matches!(expr.0, ExprKind::Json(_)) {
@@ -674,8 +675,8 @@ impl Compiler<'_> {
                     self.sql.push_str(" collate utf8mb4_bin");
                 }
             }
-            Driver::Sqlite if case == Case::Sensitive => self.glob(expr, pattern, escape, not)?,
-            Driver::Sqlite => {
+            SqlDialect::Sqlite if case == Case::Sensitive => self.glob(expr, pattern, escape, not)?,
+            SqlDialect::Sqlite => {
                 self.expr(expr)?;
                 let _ = write!(self.sql, "{not} like ");
                 self.expr(pattern)?;
@@ -714,10 +715,10 @@ impl Compiler<'_> {
         let Expr(ExprKind::Json(path)) = left else {
             let computed = !matches!(left.0, ExprKind::Column(_));
             let operand = match self.driver {
-                Driver::MySql => Operand::CastJson,
-                Driver::MariaDb if values.iter().all(|value| is_json(value)) => Operand::NormalizedJson,
-                Driver::Sqlite if computed => Operand::Numeric,
-                Driver::Postgres | Driver::MariaDb | Driver::Sqlite => Operand::Plain,
+                SqlDialect::MySql => Operand::CastJson,
+                SqlDialect::MariaDb if values.iter().all(|value| is_json(value)) => Operand::NormalizedJson,
+                SqlDialect::Sqlite if computed => Operand::Numeric,
+                SqlDialect::Postgres | SqlDialect::MariaDb | SqlDialect::Sqlite => Operand::Plain,
             };
             if operand == Operand::NormalizedJson {
                 self.normalized_json(left)?;
@@ -728,9 +729,9 @@ impl Compiler<'_> {
             return Ok(operand);
         };
         let operand = match self.driver {
-            Driver::Postgres if values.iter().all(|value| is_json_scalar(value)) => Operand::Jsonb,
-            Driver::MySql | Driver::MariaDb => Operand::BooleanText,
-            Driver::Postgres | Driver::Sqlite => Operand::Plain,
+            SqlDialect::Postgres if values.iter().all(|value| is_json_scalar(value)) => Operand::Jsonb,
+            SqlDialect::MySql | SqlDialect::MariaDb => Operand::BooleanText,
+            SqlDialect::Postgres | SqlDialect::Sqlite => Operand::Plain,
         };
         self.json_read(path, operand == Operand::Jsonb)?;
 
@@ -777,12 +778,12 @@ impl Compiler<'_> {
             ExprKind::Value(value) => self.bind(value.clone()),
             // MySQL names the incoming row with the alias the insert gives it, and MariaDB has no row alias...
             ExprKind::Excluded(column) => match self.driver {
-                Driver::Postgres | Driver::MySql | Driver::Sqlite => {
+                SqlDialect::Postgres | SqlDialect::MySql | SqlDialect::Sqlite => {
                     self.identifier("excluded");
                     self.sql.push('.');
                     self.identifier(column);
                 }
-                Driver::MariaDb => {
+                SqlDialect::MariaDb => {
                     self.sql.push_str("values(");
                     self.identifier(column);
                     self.sql.push(')');
@@ -806,9 +807,9 @@ impl Compiler<'_> {
                 self.sql.push_str("cast(avg(");
                 self.expr(expr)?;
                 self.sql.push_str(match self.driver {
-                    Driver::Postgres => ") as double precision)",
-                    Driver::MySql | Driver::MariaDb => ") as double)",
-                    Driver::Sqlite => ") as real)",
+                    SqlDialect::Postgres => ") as double precision)",
+                    SqlDialect::MySql | SqlDialect::MariaDb => ") as double)",
+                    SqlDialect::Sqlite => ") as real)",
                 });
             }
             ExprKind::Aggregate(Aggregate::SumOrZero, expr) => {
@@ -838,12 +839,12 @@ impl Compiler<'_> {
                 let prev = self.embed_as_query;
                 self.embed_as_query = true;
                 let outcome = match self.driver {
-                    Driver::Postgres => self.parenthesized(|compiler| {
+                    SqlDialect::Postgres => self.parenthesized(|compiler| {
                         compiler.expr(left)?;
                         compiler.sql.push_str(" <=> ");
                         compiler.expr(right)
                     }),
-                    Driver::MariaDb => {
+                    SqlDialect::MariaDb => {
                         self.sql.push_str("vec_distance_cosine(");
                         self.expr(left)?;
                         self.sql.push_str(", ");
@@ -851,14 +852,14 @@ impl Compiler<'_> {
                         self.sql.push(')');
                         Ok(())
                     }
-                    Driver::MySql | Driver::Sqlite => Err(vectors_unsupported()),
+                    SqlDialect::MySql | SqlDialect::Sqlite => Err(vectors_unsupported()),
                 };
                 self.embed_as_query = prev;
                 outcome?;
             }
             ExprKind::Random => self.sql.push_str(match self.driver {
-                Driver::Postgres | Driver::Sqlite => "random()",
-                Driver::MySql | Driver::MariaDb => "rand()",
+                SqlDialect::Postgres | SqlDialect::Sqlite => "random()",
+                SqlDialect::MySql | SqlDialect::MariaDb => "rand()",
             }),
             ExprKind::Sequence(matches) => {
                 self.sql.push_str("case");
@@ -920,7 +921,7 @@ impl Compiler<'_> {
 
     fn function(&mut self, function: Function, expr: &Expr) -> Result<()> {
         match self.driver {
-            Driver::Postgres => match function {
+            SqlDialect::Postgres => match function {
                 Function::Date | Function::Time => {
                     self.cast_operand(expr)?;
                     let _ = write!(self.sql, "::{}", function.name());
@@ -931,12 +932,12 @@ impl Compiler<'_> {
                     self.sql.push_str(")::integer");
                 }
             },
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 let _ = write!(self.sql, "{}(", function.name());
                 self.expr(expr)?;
                 self.sql.push(')');
             }
-            Driver::Sqlite => {
+            SqlDialect::Sqlite => {
                 let (format, integer) = match function {
                     Function::Date => ("'%Y-%m-%d'", false),
                     Function::Time => ("'%H:%M:%S'", false),
@@ -964,26 +965,26 @@ impl Compiler<'_> {
         match self.driver {
             // `->` reads a JSON null as the `jsonb` value `null`, which compares like any other value,
             // so `nullif` reads it as NULL, as `->>` does.
-            Driver::Postgres if jsonb => {
+            SqlDialect::Postgres if jsonb => {
                 self.sql.push_str("nullif(");
                 self.column_name(&path.column);
                 self.sql.push_str("::jsonb");
                 self.json_arrows(&path.keys, false)?;
                 self.sql.push_str(", 'null'::jsonb)");
             }
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 self.column_name(&path.column);
                 self.json_arrows(&path.keys, true)?;
             }
             // `json_unquote` reads a JSON null as the text "null". Comparing JSON types works under any collation.
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 self.sql.push_str("case when json_type(");
                 self.json_extract(path)?;
                 self.sql.push_str(") <> json_type('null') then json_unquote(");
                 self.json_extract(path)?;
                 self.sql.push_str(") end");
             }
-            Driver::Sqlite => self.json_extract(path)?,
+            SqlDialect::Sqlite => self.json_extract(path)?,
         }
 
         Ok(())
@@ -1069,7 +1070,7 @@ impl Compiler<'_> {
         // A missing path makes containment NULL, which `not` keeps NULL. `coalesce` makes it...
         // false, so the negation matches those rows, as it does on SQLite...
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 let json = value.to_encoded_json()?;
                 self.sql.push_str("coalesce(");
                 self.jsonb_at(expr, None)?;
@@ -1077,7 +1078,7 @@ impl Compiler<'_> {
                 self.bind(Value::Json(Some(json)));
                 self.sql.push_str(", false)");
             }
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 let json = value.to_json_string()?;
                 self.sql.push_str("coalesce(json_contains(");
                 if column_json_path(expr).is_empty() {
@@ -1092,7 +1093,7 @@ impl Compiler<'_> {
                 self.sql.push_str("), 0)");
             }
             // SQLite has no containment operator, so an array needs each of its elements...
-            Driver::Sqlite => {
+            SqlDialect::Sqlite => {
                 let elements = match value.to_json_value()? {
                     serde_json::Value::Array(elements) => elements,
                     element => vec![element],
@@ -1143,7 +1144,7 @@ impl Compiler<'_> {
             ));
         };
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 let (kind, test) = match last {
                     JsonKey::Key(_) => ("object", "jsonb_exists"),
                     JsonKey::Index(_) => ("array", "jsonb_array_length"),
@@ -1162,14 +1163,14 @@ impl Compiler<'_> {
                 }
                 self.sql.push_str(" else false end");
             }
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 self.sql.push_str("ifnull(json_contains_path(");
                 self.json_document(expr)?;
                 self.sql.push_str(", 'one', ");
                 self.json_path(column_json_path(expr))?;
                 self.sql.push_str("), 0)");
             }
-            Driver::Sqlite => {
+            SqlDialect::Sqlite => {
                 self.sql.push_str("json_type(");
                 self.json_document_and_path(expr)?;
                 self.sql.push_str(") is not null");
@@ -1186,7 +1187,7 @@ impl Compiler<'_> {
             return Err(crate::error::fail("`db::search` needs at least one column"));
         }
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 let query = match search.mode {
                     SearchMode::Natural => "plainto_tsquery",
                     SearchMode::Phrase => "phraseto_tsquery",
@@ -1211,7 +1212,7 @@ impl Compiler<'_> {
                     self.sql.push(')');
                 }
             }
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 let mode = match search.mode {
                     SearchMode::Natural => " in natural language mode",
                     SearchMode::Boolean => " in boolean mode",
@@ -1226,7 +1227,7 @@ impl Compiler<'_> {
                 self.sql.push_str(mode);
                 self.sql.push(')');
             }
-            Driver::Sqlite => {
+            SqlDialect::Sqlite => {
                 return Err(crate::error::fail(
                     "full-text search runs only on PostgreSQL and MySQL, not SQLite",
                 ));
@@ -1240,16 +1241,16 @@ impl Compiler<'_> {
     fn vector(&mut self, embedding: &[f32]) -> Result<()> {
         let text = vector_text(embedding);
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 self.bind(Value::Text(Some(text.into())));
                 self.sql.push_str("::vector");
             }
-            Driver::MariaDb => {
+            SqlDialect::MariaDb => {
                 self.sql.push_str("vec_fromtext(");
                 self.bind(Value::Text(Some(text.into())));
                 self.sql.push(')');
             }
-            Driver::MySql | Driver::Sqlite => return Err(vectors_unsupported()),
+            SqlDialect::MySql | SqlDialect::Sqlite => return Err(vectors_unsupported()),
         }
 
         Ok(())
@@ -1259,16 +1260,16 @@ impl Compiler<'_> {
         let index = self.binding_count;
         let for_query = self.embed_as_query;
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 self.bind(Value::Text(Some(std::borrow::Cow::Borrowed(""))));
                 self.sql.push_str("::vector");
             }
-            Driver::MariaDb => {
+            SqlDialect::MariaDb => {
                 self.sql.push_str("vec_fromtext(");
                 self.bind(Value::Text(Some(std::borrow::Cow::Borrowed(""))));
                 self.sql.push(')');
             }
-            Driver::MySql | Driver::Sqlite => return Err(vectors_unsupported()),
+            SqlDialect::MySql | SqlDialect::Sqlite => return Err(vectors_unsupported()),
         }
         let Some(pending) = self.pending_vectors.as_deref_mut() else {
             return Err(crate::error::fail(
@@ -1286,15 +1287,15 @@ impl Compiler<'_> {
 
     fn json_length(&mut self, expr: &Expr) -> Result<()> {
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 self.sql.push_str("jsonb_array_length(");
                 self.jsonb_at(expr, None)?;
             }
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 self.sql.push_str("json_length(");
                 self.json_document_and_path(expr)?;
             }
-            Driver::Sqlite => {
+            SqlDialect::Sqlite => {
                 self.sql.push_str("json_array_length(");
                 self.json_document_and_path(expr)?;
             }
@@ -1355,8 +1356,8 @@ impl Compiler<'_> {
                 name: ColumnName::Named(name.to_owned()),
             };
             match self.driver {
-                Driver::MySql | Driver::MariaDb => self.column_name(&column),
-                Driver::Postgres | Driver::Sqlite => self.identifier(name),
+                SqlDialect::MySql | SqlDialect::MariaDb => self.column_name(&column),
+                SqlDialect::Postgres | SqlDialect::Sqlite => self.identifier(name),
             }
             self.sql.push_str(" = ");
             let unique_match = unique_match.take();
@@ -1433,7 +1434,7 @@ impl Compiler<'_> {
             }
         }
 
-        let postgres = self.driver == Driver::Postgres;
+        let postgres = self.driver == SqlDialect::Postgres;
         let set = if postgres { "jsonb_set(" } else { "json_set(" };
         self.sql.push_str(&set.repeat(children.len()));
         match whole {
@@ -1464,21 +1465,21 @@ impl Compiler<'_> {
             JsonKey::Index(_) => "[]",
         };
         match self.driver {
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 self.sql.push_str("coalesce(nullif(");
                 self.column_name(column);
                 self.sql.push_str("::jsonb #> ");
                 self.postgres_json_path(json)?;
                 let _ = write!(self.sql, ", 'null'::jsonb), '{empty}'::jsonb)");
             }
-            Driver::Sqlite => {
+            SqlDialect::Sqlite => {
                 self.sql.push_str("coalesce(nullif(");
                 self.column_name(column);
                 self.sql.push_str(" -> ");
                 self.json_path(json)?;
                 let _ = write!(self.sql, ", 'null'), '{empty}')");
             }
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 self.sql.push_str("case when json_type(json_extract(");
                 self.column_name(column);
                 self.sql.push_str(", ");
@@ -1497,13 +1498,13 @@ impl Compiler<'_> {
     /// A value written into a JSON document.
     fn json_value(&mut self, value: &Expr) -> Result<()> {
         match (self.driver, &value.0) {
-            (Driver::Postgres, ExprKind::Value(value)) => self.bind(Value::Json(Some(value.to_encoded_json()?))),
-            (Driver::Postgres, _) => {
+            (SqlDialect::Postgres, ExprKind::Value(value)) => self.bind(Value::Json(Some(value.to_encoded_json()?))),
+            (SqlDialect::Postgres, _) => {
                 self.sql.push_str("coalesce(to_jsonb(");
                 self.expr(value)?;
                 self.sql.push_str("), 'null'::jsonb)");
             }
-            (Driver::Sqlite, ExprKind::Value(value)) => {
+            (SqlDialect::Sqlite, ExprKind::Value(value)) => {
                 self.sql.push_str("json(");
                 self.bind(Value::Text(Some(value.to_json_string()?.into())));
                 self.sql.push(')');
@@ -1584,25 +1585,25 @@ impl Compiler<'_> {
             .collect::<Result<Vec<_>>>()?;
 
         self.sql.push_str(match (&conflict, self.driver) {
-            (Conflict::Ignore, Driver::MySql | Driver::MariaDb) => "insert ignore into ",
-            (Conflict::Ignore, Driver::Sqlite) => "insert or ignore into ",
+            (Conflict::Ignore, SqlDialect::MySql | SqlDialect::MariaDb) => "insert ignore into ",
+            (Conflict::Ignore, SqlDialect::Sqlite) => "insert or ignore into ",
             _ => "insert into ",
         });
         // An upsert's update may read the table through its alias, which MySQL can't name...
         self.table(
             "insert",
             table,
-            matches!(self.driver, Driver::Postgres | Driver::Sqlite),
+            matches!(self.driver, SqlDialect::Postgres | SqlDialect::Sqlite),
         )?;
         if columns.is_empty() {
             match self.driver {
-                Driver::Postgres | Driver::Sqlite if rows.len() == 1 => self.sql.push_str(" default values"),
-                Driver::Postgres | Driver::Sqlite => {
+                SqlDialect::Postgres | SqlDialect::Sqlite if rows.len() == 1 => self.sql.push_str(" default values"),
+                SqlDialect::Postgres | SqlDialect::Sqlite => {
                     return Err(crate::error::fail(
                         "an insert of several rows needs at least one column",
                     ));
                 }
-                Driver::MySql | Driver::MariaDb => {
+                SqlDialect::MySql | SqlDialect::MariaDb => {
                     self.sql.push_str(" () values ");
                     for index in 0..rows.len() {
                         self.separator(index, ", ");
@@ -1632,7 +1633,7 @@ impl Compiler<'_> {
         match conflict {
             Conflict::Fail => {}
             Conflict::Ignore => {
-                if self.driver == Driver::Postgres {
+                if self.driver == SqlDialect::Postgres {
                     self.sql.push_str(" on conflict do nothing");
                 }
             }
@@ -1644,15 +1645,15 @@ impl Compiler<'_> {
                     return Err(crate::error::fail("`upsert` needs at least one column to update"));
                 }
                 match self.driver {
-                    Driver::Postgres | Driver::Sqlite => {
+                    SqlDialect::Postgres | SqlDialect::Sqlite => {
                         self.sql.push_str(" on conflict ");
                         self.parenthesized(|compiler| compiler.list(unique_by))?;
                         self.sql.push_str(" do update set ");
                     }
-                    Driver::MySql => self.sql.push_str(" as `excluded` on duplicate key update "),
-                    Driver::MariaDb => self.sql.push_str(" on duplicate key update "),
+                    SqlDialect::MySql => self.sql.push_str(" as `excluded` on duplicate key update "),
+                    SqlDialect::MariaDb => self.sql.push_str(" on duplicate key update "),
                 }
-                let unique_match = matches!(self.driver, Driver::MySql | Driver::MariaDb).then_some(UniqueMatch {
+                let unique_match = matches!(self.driver, SqlDialect::MySql | SqlDialect::MariaDb).then_some(UniqueMatch {
                     table,
                     inserted: &names,
                     unique_by,
@@ -1666,12 +1667,12 @@ impl Compiler<'_> {
         }
         match returning {
             Returning::Nothing => {}
-            Returning::Id(_) if matches!(self.driver, Driver::MySql | Driver::MariaDb) => {}
+            Returning::Id(_) if matches!(self.driver, SqlDialect::MySql | SqlDialect::MariaDb) => {}
             Returning::Id(column) => {
                 self.sql.push_str(" returning ");
                 self.identifier(column);
             }
-            Returning::Row(columns) if self.driver.returns_inserted_rows() => {
+            Returning::Row(columns) if self.driver.driver().returns_inserted_rows() => {
                 self.returning_columns(columns);
             }
             Returning::Row(_) => return Err(crate::error::fail("MySQL can't return an inserted row")),
@@ -1733,7 +1734,7 @@ impl Compiler<'_> {
         }
         self.sql.push_str("update ");
         self.table("update", &query.from, true)?;
-        let joins = matches!(self.driver, Driver::MySql | Driver::MariaDb);
+        let joins = matches!(self.driver, SqlDialect::MySql | SqlDialect::MariaDb);
         if let Some((source, on)) = from
             && joins
         {
@@ -1762,7 +1763,7 @@ impl Compiler<'_> {
             _ => self.filter(" where ", &query.filter)?,
         }
         if returning {
-            if !matches!(self.driver, Driver::Postgres | Driver::Sqlite) {
+            if !matches!(self.driver, SqlDialect::Postgres | SqlDialect::Sqlite) {
                 return Err(crate::error::fail(format!(
                     "{} can't return an updated row",
                     self.driver
@@ -1778,7 +1779,7 @@ impl Compiler<'_> {
         single_table("delete", query)?;
         self.sql.push_str("delete ");
         // MySQL deletes from an aliased table only when the alias names the target...
-        if matches!(self.driver, Driver::MySql | Driver::MariaDb)
+        if matches!(self.driver, SqlDialect::MySql | SqlDialect::MariaDb)
             && let SourceKind::Table { alias: Some(alias), .. } = &query.from.0
         {
             self.identifier(alias);
@@ -1791,12 +1792,12 @@ impl Compiler<'_> {
 
     fn truncate(&mut self, table: &Source) -> Result<()> {
         self.sql.push_str(match self.driver {
-            Driver::Postgres => "truncate ",
-            Driver::MySql | Driver::MariaDb => "truncate table ",
-            Driver::Sqlite => "delete from ",
+            SqlDialect::Postgres => "truncate ",
+            SqlDialect::MySql | SqlDialect::MariaDb => "truncate table ",
+            SqlDialect::Sqlite => "delete from ",
         });
         self.table("truncate", table, false)?;
-        if self.driver == Driver::Postgres {
+        if self.driver == SqlDialect::Postgres {
             self.sql.push_str(" restart identity cascade");
         }
 
@@ -1874,7 +1875,7 @@ impl Compiler<'_> {
     }
 
     fn identifier(&mut self, name: &str) {
-        push_quoted(&mut self.sql, self.driver, name);
+        push_quoted(&mut self.sql, self.driver.driver(), name);
     }
 
     fn separator(&mut self, index: usize, separator: &str) {
