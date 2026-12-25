@@ -13,6 +13,8 @@ use crate::config::database::PasswordRequest;
 #[cfg(feature = "database-postgres")]
 use crate::config::database::PostgresOptions;
 use crate::config::database::Source;
+#[cfg(feature = "database-turso")]
+use crate::config::database::TursoOptions;
 #[cfg(feature = "database-sqlite")]
 use crate::config::database::SqliteOptions;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
@@ -28,6 +30,8 @@ pub(crate) enum DriverOptions {
     MySql { options: MySqlOptions, mariadb: bool },
     #[cfg(feature = "database-sqlite")]
     Sqlite(SqliteOptions),
+    #[cfg(feature = "database-turso")]
+    Turso(TursoOptions),
 }
 
 impl DriverOptions {
@@ -42,6 +46,8 @@ impl DriverOptions {
             Source::MariaDb(_) => Some(Driver::MariaDb),
             #[cfg(feature = "database-sqlite")]
             Source::Sqlite(_) => Some(Driver::Sqlite),
+            #[cfg(feature = "database-turso")]
+            Source::Turso(_) => Some(Driver::Turso),
             Source::Url(url) => match url.split_once(':').map(|(scheme, _)| scheme) {
                 #[cfg(feature = "database-postgres")]
                 Some("postgres" | "postgresql") => Some(Driver::Postgres),
@@ -111,10 +117,13 @@ impl DriverOptions {
                 }
                 Ok(Self::Sqlite(options))
             }
-            #[cfg(not(all(
+            #[cfg(feature = "database-turso")]
+            Driver::Turso => Ok(Self::Turso(resolve_turso_options(source, host)?)),
+            #[cfg(not(any(
                 feature = "database-postgres",
                 feature = "database-mysql",
-                feature = "database-sqlite"
+                feature = "database-sqlite",
+                feature = "database-turso"
             )))]
             _ => Err(crate::error::fail("database connection uses a disabled driver")),
         }
@@ -130,6 +139,8 @@ impl DriverOptions {
             Self::MySql { mariadb: false, .. } => Driver::MySql,
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(_) => Driver::Sqlite,
+            #[cfg(feature = "database-turso")]
+            Self::Turso(_) => Driver::Turso,
         }
     }
 
@@ -139,6 +150,7 @@ impl DriverOptions {
             (a, b),
             (Driver::Postgres, Driver::Postgres)
                 | (Driver::Sqlite, Driver::Sqlite)
+                | (Driver::Turso, Driver::Turso)
                 | (Driver::MySql | Driver::MariaDb, Driver::MySql | Driver::MariaDb)
         )
     }
@@ -174,6 +186,8 @@ impl DriverOptions {
             )),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(_) => None,
+            #[cfg(feature = "database-turso")]
+            Self::Turso(_) => None,
         }
     }
 
@@ -192,6 +206,8 @@ impl DriverOptions {
             }),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(_) => None,
+            #[cfg(feature = "database-turso")]
+            Self::Turso(_) => None,
         }
     }
 }
