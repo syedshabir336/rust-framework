@@ -242,10 +242,36 @@ impl TursoConn {
     }
 }
 
-fn map_error(_error: libsql::Error) -> DatabaseError {
-    // libSQL errors can include request metadata. Do not surface raw transport errors because
-    // they may contain the bearer token; initialization errors above are explicitly redacted.
-    DatabaseError::Protocol("Turso request failed".into())
+fn map_error(error: libsql::Error) -> DatabaseError {
+    // Keep provider details private: error text may contain request metadata or credentials.
+    // Classify known transport/session failures so the pool will not recycle this lease.
+    let message = error.to_string().to_ascii_lowercase();
+    let lost_connection = [
+        "connection reset",
+        "connection aborted",
+        "broken pipe",
+        "unexpected eof",
+        "not connected",
+        "stream expired",
+        "invalid baton",
+        "transaction lost",
+        "transaction has been lost",
+        "connection closed",
+        "failed to connect",
+        "request timed out",
+        "timed out",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle));
+
+    if lost_connection {
+        DatabaseError::Io(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset,
+            "Turso remote session was lost",
+        ))
+    } else {
+        DatabaseError::Protocol("Turso request failed".into())
+    }
 }
 
 
