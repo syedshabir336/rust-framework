@@ -321,7 +321,7 @@ impl Decode for u64 {
         match &row.0 {
             #[cfg(feature = "database-mysql")]
             DriverRow::MySql(row) => row.decode_u64(index),
-            #[cfg(any(feature = "database-postgres", feature = "database-sqlite"))]
+            #[cfg(any(feature = "database-postgres", feature = "database-sqlite", feature = "database-turso"))]
             _ => Ok(Self::try_from(i64::decode(row, index)?)?),
         }
     }
@@ -350,7 +350,7 @@ impl Decode for IpAddr {
         match &row.0 {
             #[cfg(feature = "database-postgres")]
             DriverRow::Postgres(row) => row.decode_ip(index),
-            #[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+            #[cfg(any(feature = "database-mysql", feature = "database-sqlite", feature = "database-turso"))]
             _ => Ok(String::decode(row, index)?.parse()?),
         }
     }
