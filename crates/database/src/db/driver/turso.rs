@@ -62,6 +62,8 @@ impl TursoConn {
     }
 }
 
-fn map_error(error: libsql::Error) -> DatabaseError {
-    DatabaseError::Protocol(error.to_string())
+fn map_error(_error: libsql::Error) -> DatabaseError {
+    // libSQL errors can include request metadata. Do not surface raw transport errors because
+    // they may contain the bearer token; initialization errors above are explicitly redacted.
+    DatabaseError::Protocol("Turso request failed".into())
 }
