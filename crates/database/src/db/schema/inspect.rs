@@ -165,6 +165,14 @@ impl<'a> Schema<'a> {
                     ))
                     .bind(table.name.clone())
                 }
+                #[cfg(feature = "database-turso")]
+                Driver::Turso => {
+                    let master = format!("{}.sqlite_master", quote(driver, table.sqlite_schema()));
+                    on.query(format!(
+                        "select count(*) from {master} where type = 'table' and name = ? collate nocase"
+                    ))
+                    .bind(table.name.clone())
+                }
             };
             let count = query.at(location).scalar::<i64>().await?;
             Ok(count.unwrap_or(0) > 0)
@@ -450,6 +458,12 @@ impl<'a> Schema<'a> {
                      where schema = 'main' and type in ('table', 'virtual') \
                      and name not like 'sqlite\\_%' escape '\\' order by name"
                 }
+                #[cfg(feature = "database-turso")]
+                Driver::Turso => {
+                    "select name, schema from pragma_table_list \
+                     where schema = 'main' and type in ('table', 'virtual') \
+                     and name not like 'sqlite\\_%' escape '\\' order by name"
+                }
             };
             let rows = on.query(sql.into()).at(location).select().await?;
             rows.iter()
@@ -511,6 +525,18 @@ impl<'a> Schema<'a> {
                     .bind(table.name.clone())
                 }
                 Driver::Sqlite => {
+                    let master = format!("{}.sqlite_master", quote(driver, table.sqlite_schema()));
+                    on.query(format!(
+                        "select name, type as type_name, (\"notnull\" = 0) as nullable, dflt_value as default_value, \
+                         (pk = 1 and lower(type) = 'integer' and (select sql from {master} where type = 'table' \
+                         and name = ?1 collate nocase) like '%autoincrement%') as auto_increment, null as comment \
+                         from pragma_table_xinfo(?1, ?2) where hidden <> 1 order by cid"
+                    ))
+                    .bind(table.name.clone())
+                    .bind(table.sqlite_schema().to_owned())
+                }
+                #[cfg(feature = "database-turso")]
+                Driver::Turso => {
                     let master = format!("{}.sqlite_master", quote(driver, table.sqlite_schema()));
                     on.query(format!(
                         "select name, type as type_name, (\"notnull\" = 0) as nullable, dflt_value as default_value, \
@@ -670,6 +696,15 @@ async fn views(on: &mut On<'_>, schema: Option<&str>, location: &'static Locatio
             on.query(format!(
                 "select name, ? as schema, sql as definition from {}.sqlite_master where type = 'view' order by name",
                 quote(Driver::Sqlite, schema)
+            ))
+            .bind(schema.to_owned())
+        }
+        #[cfg(feature = "database-turso")]
+        Driver::Turso => {
+            let schema = schema.unwrap_or("main");
+            on.query(format!(
+                "select name, ? as schema, sql as definition from {}.sqlite_master where type = 'view' order by name",
+                quote(Driver::Turso, schema)
             ))
             .bind(schema.to_owned())
         }
