@@ -14,6 +14,7 @@ pub(crate) struct TursoConn {
     // Keep the database (and its HTTP client) alive for the connection's lifetime.
     _database: libsql::Database,
     connection: libsql::Connection,
+    transaction: Option<libsql::Transaction>,
 }
 
 impl TursoConn {
@@ -43,24 +44,39 @@ impl TursoConn {
         Ok(Self {
             _database: database,
             connection,
+            transaction: None,
         })
     }
 
     /// Check that the remote endpoint can execute a trivial read.
-    pub(crate) async fn ping(&self) -> Result<(), DatabaseError> {
-        let mut rows = self
-            .connection
-            .query("SELECT 1", ())
-            .await
-            .map_err(map_error)?;
+    pub(crate) async fn ping(&mut self) -> Result<(), DatabaseError> {
+        let mut rows = if let Some(transaction) = &self.transaction {
+            transaction.query("SELECT 1", ()).await.map_err(map_error)?
+        } else {
+            self.connection.query("SELECT 1", ()).await.map_err(map_error)?
+        };
         rows.next().await.map_err(map_error)?;
         Ok(())
     }
 
     /// Start a libSQL transaction. The caller owns the returned transaction and must
     /// commit or roll it back before issuing further operations on this adapter connection.
-    pub(crate) async fn begin_transaction(&self) -> Result<libsql::Transaction, DatabaseError> {
-        self.connection.transaction().await.map_err(map_error)
+    pub(crate) async fn begin_transaction(&mut self) -> Result<(), DatabaseError> {
+        if self.transaction.is_some() {
+            return Err(DatabaseError::Protocol("Turso transaction is already active".into()));
+        }
+        self.transaction = Some(self.connection.transaction().await.map_err(map_error)?);
+        Ok(())
+    }
+
+    pub(crate) async fn commit_transaction(&mut self) -> Result<(), DatabaseError> {
+        let transaction = self.transaction.take().ok_or_else(|| DatabaseError::Protocol("no active Turso transaction".into()))?;
+        transaction.commit().await.map_err(map_error)
+    }
+
+    pub(crate) async fn rollback_transaction(&mut self) -> Result<(), DatabaseError> {
+        let transaction = self.transaction.take().ok_or_else(|| DatabaseError::Protocol("no active Turso transaction".into()))?;
+        transaction.rollback().await.map_err(map_error)
     }
 
     /// Whether the underlying connection is currently in autocommit mode.
@@ -83,7 +99,11 @@ impl TursoConn {
         &self,
         sql: &str,
     ) -> Result<super::DriverResult, DatabaseError> {
-        let rows_affected = self.connection.execute(sql, ()).await.map_err(map_error)?;
+        let rows_affected = if let Some(transaction) = &self.transaction {
+            transaction.execute(sql, ()).await.map_err(map_error)?
+        } else {
+            self.connection.execute(sql, ()).await.map_err(map_error)?
+        };
         Ok(super::DriverResult {
             rows_affected,
             last_insert_id: Some(super::LastInsertId::Signed(self.last_insert_rowid())),
@@ -98,7 +118,11 @@ impl TursoConn {
         time_precision: u8,
     ) -> Result<super::DriverResult, DatabaseError> {
         let encoded = encode_params(params, time_precision)?;
-        let rows_affected = self.connection.execute(sql, encoded).await.map_err(map_error)?;
+        let rows_affected = if let Some(transaction) = &self.transaction {
+            transaction.execute(sql, encoded).await.map_err(map_error)?
+        } else {
+            self.connection.execute(sql, encoded).await.map_err(map_error)?
+        };
         Ok(super::DriverResult {
             rows_affected,
             last_insert_id: Some(super::LastInsertId::Signed(self.last_insert_rowid())),
@@ -113,7 +137,11 @@ impl TursoConn {
         time_precision: u8,
     ) -> Result<Vec<libsql::Row>, DatabaseError> {
         let encoded = encode_params(params, time_precision)?;
-        let mut rows = self.connection.query(sql, encoded).await.map_err(map_error)?;
+        let mut rows = if let Some(transaction) = &self.transaction {
+            transaction.query(sql, encoded).await.map_err(map_error)?
+        } else {
+            self.connection.query(sql, encoded).await.map_err(map_error)?
+        };
         let mut result = Vec::new();
         while let Some(row) = rows.next().await.map_err(map_error)? {
             result.push(row);
@@ -129,7 +157,11 @@ impl TursoConn {
         time_precision: u8,
     ) -> Result<Option<libsql::Row>, DatabaseError> {
         let encoded = encode_params(params, time_precision)?;
-        let mut rows = self.connection.query(sql, encoded).await.map_err(map_error)?;
+        let mut rows = if let Some(transaction) = &self.transaction {
+            transaction.query(sql, encoded).await.map_err(map_error)?
+        } else {
+            self.connection.query(sql, encoded).await.map_err(map_error)?
+        };
         rows.next().await.map_err(map_error)
     }
 
