@@ -395,3 +395,30 @@ impl TursoConn {
         self.mark_transport_failure(Ok(columns))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::TursoConn;
+    use crate::db::driver::LastInsertId;
+    use serde_json::json;
+
+    #[test]
+    fn decodes_required_hrana_result_metadata() {
+        let result = json!({
+            "affected_row_count": 3,
+            "last_insert_rowid": "42",
+        });
+        let metadata = TursoConn::result_metadata(&result).unwrap();
+        assert_eq!(metadata.rows_affected, 3);
+        assert_eq!(metadata.last_insert_id, Some(LastInsertId::Signed(42)));
+    }
+
+    #[test]
+    fn rejects_incomplete_or_invalid_hrana_result_metadata() {
+        assert!(TursoConn::result_metadata(&json!({ "last_insert_rowid": null })).is_err());
+        assert!(TursoConn::result_metadata(&json!({
+            "affected_row_count": 1,
+            "last_insert_rowid": "not-an-integer",
+        })).is_err());
+    }
+}
