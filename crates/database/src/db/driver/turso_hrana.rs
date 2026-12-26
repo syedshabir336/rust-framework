@@ -559,8 +559,8 @@ mod tests {
     #[test]
     fn keeps_parameters_attached_to_each_batch_step() {
         let values = [Value::BigInteger(Some(7))];
-        let batch = batch(&[("INSERT INTO t VALUES (?)", &values)], 6, false).unwrap();
-        assert_eq!(batch["steps"][0]["stmt"]["args"][0]["value"], "7");
+        let single = batch(&[("INSERT INTO t VALUES (?)", &values)], 6, false).unwrap();
+        assert_eq!(single["steps"][0]["stmt"]["args"][0]["value"], "7");
         let chained = batch(
             &[
                 ("INSERT INTO t VALUES (?)", &values),
