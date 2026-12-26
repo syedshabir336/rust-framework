@@ -10,6 +10,7 @@ use crate::config::database::TursoOptions;
 use crate::db::Value;
 
 use super::error::DatabaseError;
+use super::turso_hrana::HranaClient;
 use futures_util::stream::BoxStream;
 
 /// A remote libSQL database and one connection backed by its HTTP client.
@@ -18,6 +19,9 @@ pub(crate) struct TursoConn {
     _database: libsql::Database,
     connection: libsql::Connection,
     transaction: Option<libsql::Transaction>,
+    // First-party Hrana session; the libSQL adapter remains temporarily for row decoding
+    // while the transport migration is completed.
+    hrana: HranaClient,
     broken: Arc<AtomicBool>,
 }
 
@@ -28,6 +32,7 @@ impl TursoConn {
         deadline: tokio::time::Instant,
     ) -> Result<Self, DatabaseError> {
         let token = options.auth_token.clone();
+        let hrana = HranaClient::new(&options.url, token.clone())?;
         let build = libsql::Builder::new_remote(options.url.clone(), token.clone()).build();
         let database = tokio::time::timeout_at(deadline, build)
             .await
@@ -49,6 +54,7 @@ impl TursoConn {
             _database: database,
             connection,
             transaction: None,
+            hrana,
             broken: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -64,13 +70,11 @@ impl TursoConn {
 
     /// Check that the remote endpoint can execute a trivial read.
     pub(crate) async fn ping(&mut self) -> Result<(), DatabaseError> {
-        let map_error = self.error_mapper();
-        let mut rows = if let Some(transaction) = &self.transaction {
-            transaction.query("SELECT 1", ()).await.map_err(|error| map_error(error))?
-        } else {
-            self.connection.query("SELECT 1", ()).await.map_err(|error| map_error(error))?
-        };
-        rows.next().await.map_err(|error| map_error(error))?;
+        let stmt = super::turso_hrana::statement("SELECT 1", &[], 6, true)?;
+        self.hrana.pipeline(vec![serde_json::json!({
+            "type": "execute",
+            "stmt": stmt,
+        })]).await?;
         Ok(())
     }
 
