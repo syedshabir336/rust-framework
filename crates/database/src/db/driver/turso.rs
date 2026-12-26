@@ -21,7 +21,6 @@ pub(crate) struct TursoConn {
     broken: Arc<AtomicBool>,
     in_transaction: bool,
     changes: u64,
-    last_insert_rowid: i64,
 }
 
 impl TursoConn {
@@ -35,7 +34,6 @@ impl TursoConn {
             broken: Arc::new(AtomicBool::new(false)),
             in_transaction: false,
             changes: 0,
-            last_insert_rowid: 0,
         };
         tokio::time::timeout_at(deadline, connection.ping())
             .await
@@ -120,9 +118,6 @@ impl TursoConn {
     fn save_metadata(&mut self, result: &JsonValue) -> super::DriverResult {
         let metadata = Self::result_metadata(result);
         self.changes = metadata.rows_affected;
-        if let Some(super::LastInsertId::Signed(value)) = metadata.last_insert_id {
-            self.last_insert_rowid = value;
-        }
         metadata
     }
 
@@ -166,10 +161,6 @@ impl TursoConn {
 
     pub(crate) fn changes(&self) -> u64 {
         self.changes
-    }
-
-    pub(crate) fn last_insert_rowid(&self) -> i64 {
-        self.last_insert_rowid
     }
 
     pub(crate) async fn close(self) {
