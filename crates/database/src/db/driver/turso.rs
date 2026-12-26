@@ -163,7 +163,7 @@ impl TursoConn {
         self.changes
     }
 
-    pub(crate) async fn close(self) {
+    pub(crate) async fn close(mut self) {
         let _ = self.hrana.pipeline(vec![json!({ "type": "close" })]).await;
     }
 
