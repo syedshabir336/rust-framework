@@ -315,71 +315,74 @@ pub(crate) fn statement(
     }))
 }
 
-/// Split SQL at statement boundaries while preserving semicolons inside quoted strings,
-/// identifiers, and comments. This intentionally handles SQLite's lexical quoting rules.
+/// Split SQL at statement boundaries, preserving SQLite quoting, comments, and trigger bodies.
 pub(crate) fn split_statements(sql: &str) -> Vec<&str> {
-    // SQLite trigger bodies contain internal semicolons between statements. A
-    // lexical semicolon splitter cannot safely separate those from outer SQL.
-    // Keep a trigger definition intact; Hrana will execute it as one statement.
-    // If callers append another statement, SQLite/Hrana returns a clear SQL error
-    // rather than accidentally executing fragments of the trigger body.
-    let leading = sql.trim_start().to_ascii_uppercase();
-    let is_trigger = leading.starts_with("CREATE TRIGGER ")
-        || leading.starts_with("CREATE TEMP TRIGGER ")
-        || leading.starts_with("CREATE TEMPORARY TRIGGER ")
-        || leading.starts_with("CREATE\nTRIGGER ")
-        || leading.starts_with("CREATE\nTEMP TRIGGER ")
-        || leading.starts_with("CREATE\nTEMPORARY TRIGGER ");
-    if is_trigger {
-        let statement = sql.trim();
-        return if statement.is_empty() { Vec::new() } else { vec![statement] };
-    }
     #[derive(Clone, Copy, PartialEq)]
     enum State { Normal, Single, Double, Backtick, Bracket, LineComment, BlockComment }
-    let bytes = sql.as_bytes();
-    let mut state = State::Normal;
-    let mut start = 0;
-    let mut statements = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let current = bytes[i];
-        let next = bytes.get(i + 1).copied();
+    let b = sql.as_bytes();
+    let (mut state, mut start, mut i) = (State::Normal, 0, 0);
+    let mut out = Vec::new();
+    let (mut words, mut trigger, mut body, mut ended, mut cases) = (Vec::<String>::new(), false, false, false, 0usize);
+
+    while i < b.len() {
+        let c = b[i];
+        let n = b.get(i + 1).copied();
         match state {
-            State::Normal => match (current, next) {
+            State::Normal => match (c, n) {
                 (b'\'', _) => state = State::Single,
                 (b'"', _) => state = State::Double,
-                (b'`', _) => state = State::Backtick,
+                (0x60, _) => state = State::Backtick,
                 (b'[', _) => state = State::Bracket,
                 (b'-', Some(b'-')) => { state = State::LineComment; i += 1; }
                 (b'/', Some(b'*')) => { state = State::BlockComment; i += 1; }
+                (b';', _) if body => {},
                 (b';', _) => {
-                    let part = sql[start..i].trim();
-                    if !part.is_empty() { statements.push(part); }
+                    let part = if trigger && ended { sql[start..=i].trim() } else { sql[start..i].trim() };
+                    if !part.is_empty() { out.push(part); }
                     start = i + 1;
+                    words.clear(); trigger = false; body = false; ended = false; cases = 0;
                 }
-                _ => {}
+                _ if c.is_ascii_alphabetic() || c == b'_' => {
+                    let mut e = i + 1;
+                    while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_') { e += 1; }
+                    let token = sql[i..e].to_ascii_uppercase();
+                    if !trigger && !body {
+                        words.push(token.clone());
+                        if words.len() == 2 && words[0] == "CREATE" && words[1] == "TRIGGER" {
+                            trigger = true;
+                        } else if words.len() == 3 && words[0] == "CREATE"
+                            && (words[1] == "TEMP" || words[1] == "TEMPORARY") && words[2] == "TRIGGER" {
+                            trigger = true;
+                        } else if words.len() >= 3 && !(words[0] == "CREATE"
+                            && (words[1] == "TEMP" || words[1] == "TEMPORARY") && words[2] == "TRIGGER") {
+                            words.clear();
+                        }
+                    } else if trigger {
+                        if !body && token == "BEGIN" {
+                            body = true;
+                        } else if body && token == "CASE" {
+                            cases += 1;
+                        } else if body && token == "END" {
+                            if cases > 0 { cases -= 1; } else { body = false; ended = true; }
+                        }
+                    }
+                    i = e - 1;
+                }
+                _ => {},
             },
-            State::Single if current == b'\'' => {
-                if next == Some(b'\'') { i += 1; } else { state = State::Normal; }
-            }
-            State::Double if current == b'"' => {
-                if next == Some(b'"') { i += 1; } else { state = State::Normal; }
-            }
-            State::Backtick if current == b'`' => {
-                if next == Some(b'`') { i += 1; } else { state = State::Normal; }
-            }
-            State::Bracket if current == b']' => state = State::Normal,
-            State::LineComment if current == b'\n' => state = State::Normal,
-            State::BlockComment if current == b'*' && next == Some(b'/') => {
-                state = State::Normal; i += 1;
-            }
-            _ => {}
+            State::Single if c == b'\'' => { if n == Some(b'\'') { i += 1; } else { state = State::Normal; } }
+            State::Double if c == b'"' => { if n == Some(b'"') { i += 1; } else { state = State::Normal; } }
+            State::Backtick if c == 0x60 => { if n == Some(0x60) { i += 1; } else { state = State::Normal; } }
+            State::Bracket if c == b']' => state = State::Normal,
+            State::LineComment if c == b'\n' => state = State::Normal,
+            State::BlockComment if c == b'*' && n == Some(b'/') => { state = State::Normal; i += 1; }
+            _ => {},
         }
         i += 1;
     }
     let tail = sql[start..].trim();
-    if !tail.is_empty() { statements.push(tail); }
-    statements
+    if !tail.is_empty() { out.push(tail); }
+    out
 }
 
 /// Count positional placeholders, ignoring quoted text and SQL comments.
