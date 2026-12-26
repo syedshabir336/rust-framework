@@ -313,11 +313,21 @@ pub async fn load(connection: &Connection, dump: &SchemaFile) -> Result<()> {
         }
         #[cfg(feature = "database-turso")]
         Driver::Turso => {
-            if !dump.is_sql() {
-                return Err(crate::error::fail("Turso can load SQL schema dumps, but not SQLite binary dump archives"));
+            // Turso accepts SQL text over Hrana, not a local SQLite database/archive file.
+            // Accept SQL dumps regardless of their filename extension, but never turn arbitrary
+            // binary archive bytes into lossy SQL text.
+            let sql = std::str::from_utf8(dump.contents()).map_err(|_| {
+                crate::error::fail("Turso can load UTF-8 SQL schema dumps, but not SQLite binary database or archive files")
+            })?;
+            if sql.as_bytes().contains(&0) {
+                return Err(crate::error::fail(
+                    "Turso can load UTF-8 SQL schema dumps, but not SQLite binary database or archive files",
+                ));
             }
-            let sql = String::from_utf8_lossy(dump.contents()).into_owned();
-            connection.query(AssertSqlSafe(sql)).unprepared().await?;
+            connection
+                .query(AssertSqlSafe(sql.to_owned()))
+                .unprepared()
+                .await?;
         }
         #[cfg_attr(
             all(
