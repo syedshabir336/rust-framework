@@ -179,8 +179,12 @@ impl TursoConn {
         &mut self,
         sql: &str,
     ) -> Result<super::DriverResult, DatabaseError> {
-        let result = self.execute_statement(sql, &[], 6, false).await?;
-        self.save_metadata(&result)
+        let mut metadata = super::DriverResult::default();
+        for statement in super::turso_hrana::split_statements(sql) {
+            let result = self.execute_statement(statement, &[], 6, false).await?;
+            metadata = self.save_metadata(&result)?;
+        }
+        Ok(metadata)
     }
 
     pub(crate) async fn execute(
