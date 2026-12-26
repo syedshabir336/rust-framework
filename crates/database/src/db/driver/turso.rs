@@ -246,11 +246,14 @@ impl TursoConn {
         let batch = super::turso_hrana::batch(&statement_params, time_precision, true)?;
         let responses = self.pipeline(vec![json!({ "type": "batch", "batch": batch })]).await?;
         let result = responses.first().and_then(|response| response.get("result"))
-            .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted its result".into()))?;
+            .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted its result".into()));
+        let result = self.mark_transport_failure(result)?;
         let step_results = result.get("step_results").and_then(JsonValue::as_array)
-            .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted step results".into()))?;
+            .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted step results".into()));
+        let step_results = self.mark_transport_failure(step_results)?;
         let step_errors = result.get("step_errors").and_then(JsonValue::as_array)
-            .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted step errors".into()))?;
+            .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted step errors".into()));
+        let step_errors = self.mark_transport_failure(step_errors)?;
         if step_results.len() != statements.len() || step_errors.len() != statements.len() {
             return self.mark_transport_failure(Err(DatabaseError::Protocol(
                 "Turso batch response contained an unexpected number of steps".into(),
@@ -259,7 +262,7 @@ impl TursoConn {
 
         let mut output = Vec::with_capacity(step_results.len());
         for (index, step) in step_results.iter().enumerate() {
-            if let Some(error) = step_errors.and_then(|errors| errors.get(index)).filter(|error| !error.is_null()) {
+            if let Some(error) = step_errors.get(index).filter(|error| !error.is_null()) {
                 let message = error.get("message").and_then(JsonValue::as_str)
                     .unwrap_or("Turso batch statement failed").to_owned();
                 let code = error.get("code").and_then(JsonValue::as_str).map(str::to_owned);
