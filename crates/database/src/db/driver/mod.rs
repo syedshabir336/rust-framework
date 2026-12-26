@@ -573,7 +573,16 @@ impl DriverConn {
                 .await
                 .map(|(rows, modified)| (rows.into_iter().map(DriverRow::Sqlite).collect(), modified)),
             #[cfg(feature = "database-turso")]
-            Self::Turso(conn) => conn.query_all(sql, params, time_precision).await.and_then(|rows| Ok((rows.into_iter().take(limit).map(|row| TursoRow::try_from(row).map(DriverRow::Turso)).collect::<Result<Vec<_>, _>>()?, true))),
+            Self::Turso(conn) => {
+                let rows = conn.query_all(sql, params, time_precision).await?;
+                let modified = !rows.is_empty();
+                let rows = rows
+                    .into_iter()
+                    .take(limit)
+                    .map(|row| TursoRow::try_from(row).map(DriverRow::Turso))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((rows, modified))
+            },
         }
     }
 
