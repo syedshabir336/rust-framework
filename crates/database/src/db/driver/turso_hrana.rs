@@ -91,6 +91,7 @@ impl HranaClient {
         &mut self,
         requests: Vec<JsonValue>,
     ) -> Result<Vec<JsonValue>, DatabaseError> {
+        let request_count = requests.len();
         let expects_close = requests.iter().any(|request| {
             request.get("type").and_then(JsonValue::as_str) == Some("close")
         });
@@ -121,7 +122,7 @@ impl HranaClient {
 
         let results = body.get("results").and_then(JsonValue::as_array)
             .ok_or_else(|| DatabaseError::Protocol("Turso response omitted pipeline results".into()))?;
-        if results.len() != requests.len() {
+        if results.len() != request_count {
             return Err(DatabaseError::Protocol("Turso pipeline response count did not match its requests".into()));
         }
         results.iter().map(|result| {
