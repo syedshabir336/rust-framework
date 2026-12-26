@@ -159,22 +159,17 @@ migration introspection, and schema dumps. Reuse SQLite SQL only for
 statements proven compatible with Turso/libSQL, not merely because both use
 SQLite file formats.
 
-## First vertical slice and stop conditions
+## Current implementation boundary
 
-The first code PR should be deliberately narrow but compile-complete:
+The remote Hrana adapter, typed configuration, feature propagation, and
+public usage documentation are present on the feature branch. The implementation
+intentionally rejects local `file:` databases, separate read/write endpoints,
+per-host overrides, and password providers. It returns explicit errors for
+unsupported vectors and for remote operations that require a local SQLite
+binary archive.
 
-1. Add `database-turso` as an opt-in feature, a secret-redacting typed
-   `TursoOptions`, and `Source::Turso`.
-2. Parse `libsql://` with an explicit authentication-token source; never
-   accept a token in a diagnostic string or expose it through `Debug`.
-3. Add `Driver::Turso` and resolve remote options, while rejecting host
-   overrides, read/write endpoint overrides, and password-provider usage
-   until those semantics are implemented.
-4. Add a minimal native `libsql` connection adapter and tests for connect,
-   ping, simple execute/query, and token redaction before adding it to the
-   public facade feature graph.
-
-Do not merge a public feature that stops at configuration parsing. If the
-initial adapter cannot implement the existing connection contract, keep the
-feature private/experimental and return explicit unsupported-operation errors
-rather than silently emulating another backend.
+Do not treat the opt-in feature as production-ready until the remaining
+acceptance checks pass. In particular, the next work is protocol-level mock
+tests and live remote integration coverage for CRUD, bindings, returning,
+transactions, migrations, cursor cancellation/discard, pool timeouts, and
+reconnection.
