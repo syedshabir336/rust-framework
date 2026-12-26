@@ -439,6 +439,7 @@ mod tests {
         assert_eq!(positional_parameter_count(statements[1]), 1);
         assert_eq!(positional_parameter_count(statements[2]), 0);
         assert_eq!(positional_parameter_count("SELECT ?2, ?"), 3);
+        assert_eq!(positional_parameter_count("SELECT :id, :id, @name, $value"), 3);
     }
 
     #[test]
