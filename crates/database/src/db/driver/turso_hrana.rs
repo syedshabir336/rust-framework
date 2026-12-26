@@ -543,9 +543,9 @@ mod tests {
         let error = map_statement_error("unique constraint".into(), Some("SQLITE_CONSTRAINT_UNIQUE".into()));
         assert!(error.is_unique_violation());
         let error = map_statement_error("database is busy".into(), Some("SQLITE_BUSY_SNAPSHOT".into()));
-        assert!(matches!(error.kind(), super::super::error::ErrorKind::Busy));
+        assert!(error.as_server_error().is_some_and(|server| server.kind == super::super::error::ErrorKind::Busy));
         let error = map_statement_error("database is locked".into(), Some("SQLITE_LOCKED_SHAREDCACHE".into()));
-        assert!(matches!(error.kind(), super::super::error::ErrorKind::Locked));
+        assert!(error.as_server_error().is_some_and(|server| server.kind == super::super::error::ErrorKind::Locked));
     }
 
     #[test]
