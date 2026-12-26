@@ -54,6 +54,8 @@ implemented.
 - [x] Authentication token redaction is covered by tests.
 - [ ] CRUD, binding types, null handling, returning, transactions, and migrations
       have integration coverage.
+- [ ] Turso schema dumps with migration data and SQL dump reload have integration
+      coverage.
 - [ ] Pool acquisition, timeout, close, and reconnect behavior are tested.
 - [x] Public configuration and usage examples are documented.
 - [ ] App dependency enables `database-turso` only after the framework driver
