@@ -82,7 +82,8 @@ impl TursoConn {
         let responses = self.pipeline(vec![json!({
             "type": "execute",
             "stmt": stmt,
-        })]).await?;
+        })]).await;
+        let responses = self.mark_transport_failure(responses)?;
         match responses.first().and_then(|response| response.get("result")).cloned() {
             Some(result) => Ok(result),
             None => self.mark_transport_failure(Err(DatabaseError::Protocol(
@@ -248,7 +249,8 @@ impl TursoConn {
         }
 
         let batch = super::turso_hrana::batch(&statement_params, time_precision, true)?;
-        let responses = self.pipeline(vec![json!({ "type": "batch", "batch": batch })]).await?;
+        let responses = self.pipeline(vec![json!({ "type": "batch", "batch": batch })]).await;
+        let responses = self.mark_transport_failure(responses)?;
         let result = responses.first().and_then(|response| response.get("result"))
             .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted its result".into()));
         let result = self.mark_transport_failure(result)?;
@@ -292,7 +294,7 @@ impl TursoConn {
     ) -> Result<BoxStream<'a, Result<TursoRow, DatabaseError>>, DatabaseError> {
         let stmt = statement(sql, params, time_precision, true)?;
         let batch = json!({ "steps": [{ "stmt": stmt }] });
-        let mut entries = self.cursor(batch).await?;
+        let mut entries = self.mark_transport_failure(self.cursor(batch).await)?;
         let broken = Arc::clone(&self.broken);
         // Keep the physical connection exclusively borrowed until the cursor has been
         // fully drained. Hrana HTTP requires requests on one baton to be serialized.
