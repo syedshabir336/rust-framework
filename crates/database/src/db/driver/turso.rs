@@ -333,7 +333,9 @@ impl TursoConn {
                 let entry = entry?;
                 match entry.get("type").and_then(JsonValue::as_str) {
                     Some("step_begin") => {
-                        if step_started || step_finished || entry.get("step").and_then(JsonValue::as_u64) != Some(0) {
+                        if step_started || step_finished || statement_error.is_some()
+                            || entry.get("step").and_then(JsonValue::as_u64) != Some(0)
+                        {
                             Err(DatabaseError::Protocol("Turso cursor returned an invalid step-begin entry".into()))?;
                         }
                         let cols = entry.get("cols").and_then(JsonValue::as_array)
@@ -364,7 +366,14 @@ impl TursoConn {
                         statement_error = Some(super::turso_hrana::map_statement_error(message, code));
                     }
                     Some("error") => {
-                        Err(DatabaseError::Protocol("Turso cursor returned a stream-level error".into()))?;
+                        if statement_error.is_some() {
+                            Err(DatabaseError::Protocol("Turso cursor returned multiple terminal errors".into()))?;
+                        }
+                        let error = entry.get("error").cloned().unwrap_or(JsonValue::Null);
+                        let message = error.get("message").and_then(JsonValue::as_str)
+                            .unwrap_or("Turso batch failed").to_owned();
+                        let code = error.get("code").and_then(JsonValue::as_str).map(str::to_owned);
+                        statement_error = Some(super::turso_hrana::map_statement_error(message, code));
                     }
                     Some("step_end") => {
                         if !step_started || step_finished || statement_error.is_some() {
