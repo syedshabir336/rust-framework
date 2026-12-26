@@ -37,6 +37,159 @@ pub(crate) fn endpoint(database_url: &str, path: &str) -> Result<url::Url, Datab
     Ok(url)
 }
 
+/// Stateful HTTP client for one Hrana stream. The baton is advanced after every request.
+pub(crate) struct HranaClient {
+    http: reqwest::Client,
+    url: url::Url,
+    token: String,
+    baton: Option<String>,
+}
+
+impl HranaClient {
+    pub(crate) fn new(database_url: &str, token: impl Into<String>) -> Result<Self, DatabaseError> {
+        let url = endpoint(database_url, "pipeline")?;
+        let http = reqwest::Client::builder()
+            .pool_idle_timeout(std::time::Duration::from_secs(90))
+            .tcp_keepalive(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|_| DatabaseError::Protocol("could not initialize Turso HTTP transport".into()))?;
+        Ok(Self { http, url, token: token.into(), baton: None })
+    }
+
+    /// Execute ordered requests on the current logical database stream.
+    pub(crate) async fn pipeline(
+        &mut self,
+        requests: Vec<JsonValue>,
+    ) -> Result<Vec<JsonValue>, DatabaseError> {
+        let response = self.http
+            .post(self.url.clone())
+            .bearer_auth(&self.token)
+            .json(&json!({ "baton": self.baton, "requests": requests }))
+            .send()
+            .await
+            .map_err(|error| transport_error(error.is_timeout(), error.is_connect()))?;
+
+        if !response.status().is_success() {
+            self.baton = None;
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(protocol_response_error(status.as_u16(), &body));
+        }
+
+        let body: JsonValue = response.json().await
+            .map_err(|_| DatabaseError::Protocol("invalid response from Turso".into()))?;
+        self.baton = body.get("baton").and_then(JsonValue::as_str).map(str::to_owned);
+        if let Some(base_url) = body.get("base_url").and_then(JsonValue::as_str) {
+            let base = url::Url::parse(base_url)
+                .map_err(|_| DatabaseError::Protocol("Turso returned an invalid stream URL".into()))?;
+            self.url = base.join("v3/pipeline")
+                .map_err(|_| DatabaseError::Protocol("Turso returned an invalid stream URL".into()))?;
+        }
+
+        let results = body.get("results").and_then(JsonValue::as_array)
+            .ok_or_else(|| DatabaseError::Protocol("Turso response omitted pipeline results".into()))?;
+        results.iter().map(|result| {
+            if result.get("type").and_then(JsonValue::as_str) == Some("error") {
+                let error = result.get("error").and_then(|e| e.get("message"))
+                    .and_then(JsonValue::as_str).unwrap_or("Turso statement failed");
+                Err(DatabaseError::Protocol(error.to_owned()))
+            } else {
+                Ok(result.get("response").cloned().unwrap_or(JsonValue::Null))
+            }
+        }).collect()
+    }
+
+    /// Execute a Hrana cursor and expose each newline-delimited entry as it arrives.
+    pub(crate) async fn cursor(
+        &mut self,
+        batch: JsonValue,
+    ) -> Result<futures_util::stream::BoxStream<'static, Result<JsonValue, DatabaseError>>, DatabaseError> {
+        let mut cursor_url = self.url.clone();
+        cursor_url.set_path(&cursor_url.path().replace("/pipeline", "/cursor"));
+        let response = self.http
+            .post(cursor_url)
+            .bearer_auth(&self.token)
+            .json(&json!({ "baton": self.baton, "batch": batch }))
+            .send()
+            .await
+            .map_err(|error| transport_error(error.is_timeout(), error.is_connect()))?;
+
+        if !response.status().is_success() {
+            self.baton = None;
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(protocol_response_error(status.as_u16(), &body));
+        }
+
+        let mut bytes = response.bytes_stream();
+        let mut buffer = Vec::new();
+        let header = loop {
+            if let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
+                let line = buffer.drain(..=index).collect::<Vec<_>>();
+                break line;
+            }
+            let Some(chunk) = bytes.next().await else {
+                return Err(DatabaseError::Protocol("Turso cursor response omitted its header".into()));
+            };
+            let chunk = chunk.map_err(|_| DatabaseError::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionReset, "Turso cursor stream was interrupted",
+            )))?;
+            buffer.extend_from_slice(&chunk);
+        };
+        let header: JsonValue = serde_json::from_slice(&header)
+            .map_err(|_| DatabaseError::Protocol("invalid Turso cursor header".into()))?;
+        self.baton = header.get("baton").and_then(JsonValue::as_str).map(str::to_owned);
+
+        let stream = async_stream::try_stream! {
+            loop {
+                if let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
+                    let line = buffer.drain(..=index).collect::<Vec<_>>();
+                    if line.iter().any(|byte| !byte.is_ascii_whitespace()) {
+                        let entry = serde_json::from_slice::<JsonValue>(&line)
+                            .map_err(|_| DatabaseError::Protocol("invalid Turso cursor entry".into()))?;
+                        yield entry;
+                    }
+                    continue;
+                }
+                match bytes.next().await {
+                    Some(Ok(chunk)) => buffer.extend_from_slice(&chunk),
+                    Some(Err(_)) => Err(DatabaseError::Io(std::io::Error::new(
+                        std::io::ErrorKind::ConnectionReset, "Turso cursor stream was interrupted",
+                    )))?,
+                    None => {
+                        if buffer.iter().any(|byte| !byte.is_ascii_whitespace()) {
+                            let entry = serde_json::from_slice::<JsonValue>(&buffer)
+                                .map_err(|_| DatabaseError::Protocol("invalid final Turso cursor entry".into()))?;
+                            yield entry;
+                        }
+                        break;
+                    }
+                }
+            }
+        };
+        Ok(Box::pin(stream))
+    }
+}
+
+fn transport_error(timeout: bool, connect: bool) -> DatabaseError {
+    if timeout {
+        DatabaseError::Protocol("Turso request timed out".into())
+    } else if connect {
+        DatabaseError::Io(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset, "could not connect to Turso",
+        ))
+    } else {
+        DatabaseError::Protocol("Turso HTTP transport failed".into())
+    }
+}
+
+fn protocol_response_error(status: u16, body: &str) -> DatabaseError {
+    let message = serde_json::from_str::<JsonValue>(body).ok()
+        .and_then(|value| value.get("message").and_then(JsonValue::as_str).map(str::to_owned))
+        .unwrap_or_else(|| format!("Turso returned HTTP {status}"));
+    DatabaseError::Protocol(message)
+}
+
 /// Encode a framework value using Hrana's lossless JSON value representation.
 pub(crate) fn encode_value(
     value: &Value<'static>,
