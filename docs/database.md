@@ -70,8 +70,42 @@ laravel-rust = { version = "0.1", features = ["database-postgres", "database-sql
 | `database-postgres` | PostgreSQL |
 | `database-mysql` | MySQL and MariaDB |
 | `database-sqlite` | SQLite |
+| `database-turso` | Remote Turso/libSQL |
 
 Without a driver feature, the `laravel::db` module doesn't exist, and the database session, cache, and queue drivers can't run.
+
+<a name="turso"></a>
+### Turso
+
+Turso uses the remote libSQL HTTP protocol and is enabled with the opt-in `database-turso` feature. Configure it with typed options so the authentication token is supplied separately from the URL and is redacted from diagnostics:
+
+```rust
+use laravel::config::database::{ConnectionConfig, Database, TursoOptions};
+use laravel::config::{self, Env};
+
+#[config::section]
+fn database(env: &Env) -> Database {
+    let mut database = Database::from_env(env);
+    database.add_connection(
+        "turso",
+        ConnectionConfig::turso(TursoOptions::new(
+            env.require::<String>("TURSO_DATABASE_URL"),
+            env.require::<String>("TURSO_AUTH_TOKEN"),
+        )),
+    );
+    database
+}
+```
+
+Set `DB_CONNECTION=turso` and provide the remote URL and token:
+
+```ini
+DB_CONNECTION=turso
+TURSO_DATABASE_URL=libsql://your-database-org.turso.io
+TURSO_AUTH_TOKEN=your-database-auth-token
+```
+
+The URL must be a host-only `libsql://` URL; don't put credentials, query parameters, ports, or a path in it. The token belongs in `TursoOptions`, not in the URL. The current driver supports one remote endpoint per connection: separate read/write hosts, per-endpoint overrides, local `file:` databases, and password providers aren't supported.
 
 <a name="sqlite"></a>
 ### SQLite
