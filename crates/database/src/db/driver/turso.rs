@@ -83,10 +83,12 @@ impl TursoConn {
             "type": "execute",
             "stmt": stmt,
         })]).await?;
-        responses.first()
-            .and_then(|response| response.get("result"))
-            .cloned()
-            .ok_or_else(|| DatabaseError::Protocol("Turso execute response omitted its result".into()))
+        match responses.first().and_then(|response| response.get("result")).cloned() {
+            Some(result) => Ok(result),
+            None => self.mark_transport_failure(Err(DatabaseError::Protocol(
+                "Turso execute response omitted its result".into(),
+            ))),
+        }
     }
 
     fn decode_rows(result: &JsonValue) -> Result<Vec<TursoRow>, DatabaseError> {
@@ -106,20 +108,25 @@ impl TursoConn {
             .collect()
     }
 
-    fn result_metadata(result: &JsonValue) -> super::DriverResult {
+    fn result_metadata(result: &JsonValue) -> Result<super::DriverResult, DatabaseError> {
         let rows_affected = result.get("affected_row_count")
-            .and_then(JsonValue::as_u64).unwrap_or(0);
-        let last_insert_id = result.get("last_insert_rowid")
-            .and_then(JsonValue::as_str)
-            .and_then(|value| value.parse::<i64>().ok())
-            .map(super::LastInsertId::Signed);
-        super::DriverResult { rows_affected, last_insert_id }
+            .and_then(JsonValue::as_u64)
+            .ok_or_else(|| DatabaseError::Protocol("Turso result omitted affected-row metadata".into()))?;
+        let last_insert_id = match result.get("last_insert_rowid") {
+            Some(JsonValue::Null) => None,
+            Some(JsonValue::String(value)) => Some(super::LastInsertId::Signed(
+                value.parse::<i64>()
+                    .map_err(|_| DatabaseError::Protocol("Turso returned an invalid last-insert rowid".into()))?,
+            )),
+            _ => return Err(DatabaseError::Protocol("Turso result omitted last-insert metadata".into())),
+        };
+        Ok(super::DriverResult { rows_affected, last_insert_id })
     }
 
-    fn save_metadata(&mut self, result: &JsonValue) -> super::DriverResult {
-        let metadata = Self::result_metadata(result);
+    fn save_metadata(&mut self, result: &JsonValue) -> Result<super::DriverResult, DatabaseError> {
+        let metadata = self.mark_transport_failure(Self::result_metadata(result))?;
         self.changes = metadata.rows_affected;
-        metadata
+        Ok(metadata)
     }
 
     /// Check that the remote endpoint can execute a trivial read.
@@ -173,7 +180,7 @@ impl TursoConn {
         sql: &str,
     ) -> Result<super::DriverResult, DatabaseError> {
         let result = self.execute_statement(sql, &[], 6, false).await?;
-        Ok(self.save_metadata(&result))
+        self.save_metadata(&result)
     }
 
     pub(crate) async fn execute(
@@ -183,7 +190,7 @@ impl TursoConn {
         time_precision: u8,
     ) -> Result<super::DriverResult, DatabaseError> {
         let result = self.execute_statement(sql, params, time_precision, false).await?;
-        Ok(self.save_metadata(&result))
+        self.save_metadata(&result)
     }
 
     pub(crate) async fn query_all(
@@ -193,8 +200,8 @@ impl TursoConn {
         time_precision: u8,
     ) -> Result<Vec<TursoRow>, DatabaseError> {
         let result = self.execute_statement(sql, params, time_precision, true).await?;
-        self.save_metadata(&result);
-        Self::decode_rows(&result)
+        self.save_metadata(&result)?;
+        self.mark_transport_failure(Self::decode_rows(&result))
     }
 
     pub(crate) async fn query_one(
@@ -242,7 +249,13 @@ impl TursoConn {
             .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted its result".into()))?;
         let step_results = result.get("step_results").and_then(JsonValue::as_array)
             .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted step results".into()))?;
-        let step_errors = result.get("step_errors").and_then(JsonValue::as_array);
+        let step_errors = result.get("step_errors").and_then(JsonValue::as_array)
+            .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted step errors".into()))?;
+        if step_results.len() != statements.len() || step_errors.len() != statements.len() {
+            return self.mark_transport_failure(Err(DatabaseError::Protocol(
+                "Turso batch response contained an unexpected number of steps".into(),
+            )));
+        }
 
         let mut output = Vec::with_capacity(step_results.len());
         for (index, step) in step_results.iter().enumerate() {
@@ -256,8 +269,8 @@ impl TursoConn {
                 output.push((Vec::new(), super::DriverResult::default()));
                 continue;
             }
-            let rows = Self::decode_rows(step)?;
-            let metadata = self.save_metadata(step);
+            let rows = self.mark_transport_failure(Self::decode_rows(step))?;
+            let metadata = self.save_metadata(step)?;
             output.push((rows, metadata));
         }
         Ok(output)
@@ -342,10 +355,11 @@ impl TursoConn {
         time_precision: u8,
     ) -> Result<Vec<String>, DatabaseError> {
         let result = self.execute_statement(sql, params, time_precision, false).await?;
-        Ok(result.get("cols").and_then(JsonValue::as_array)
-            .map(|columns| columns.iter().map(|column| {
+        let columns = result.get("cols").and_then(JsonValue::as_array)
+            .ok_or_else(|| DatabaseError::Protocol("Turso result omitted column metadata".into()))?
+            .iter().map(|column| {
                 column.get("name").and_then(JsonValue::as_str).unwrap_or("").to_owned()
-            }).collect())
-            .unwrap_or_default())
+            }).collect();
+        self.mark_transport_failure(Ok(columns))
     }
 }
