@@ -57,7 +57,14 @@ impl MissingDatabase {
                 (name, source)
             }
             #[cfg(feature = "database-sqlite")]
+            #[cfg(feature = "database-sqlite")]
             DriverOptions::Sqlite(_) => unreachable!("only PostgreSQL and MySQL report a missing database"),
+            #[cfg(feature = "database-turso")]
+            DriverOptions::Turso(_) => {
+                return Err(crate::error::fail(
+                    "Turso databases must be provisioned by the Turso service; the framework cannot create them",
+                ));
+            },
         };
         server.source = source;
 
@@ -76,6 +83,8 @@ impl MissingDatabase {
                 format!("CREATE DATABASE IF NOT EXISTS `{}`", self.name.replace('`', "``"))
             }
             Driver::Sqlite => unreachable!("only PostgreSQL and MySQL databases are created"),
+            #[cfg(feature = "database-turso")]
+            Driver::Turso => unreachable!("Turso databases are provisioned by the Turso service"),
         };
         let server = manager.connect(self.server)?;
         let created = server.query(AssertSqlSafe(sql)).statement().await.map(drop);
