@@ -229,8 +229,8 @@ pub(super) fn map_statement_error(message: String, code: Option<String>) -> Data
                 "SQLITE_CONSTRAINT_FOREIGNKEY" => super::error::ErrorKind::ForeignKeyViolation,
                 "SQLITE_CONSTRAINT_CHECK" => super::error::ErrorKind::CheckViolation,
                 "SQLITE_CONSTRAINT_NOTNULL" => super::error::ErrorKind::NotNullViolation,
-                "SQLITE_BUSY" => super::error::ErrorKind::Busy,
-                "SQLITE_LOCKED" => super::error::ErrorKind::Locked,
+                code if code.starts_with("SQLITE_BUSY") => super::error::ErrorKind::Busy,
+                code if code.starts_with("SQLITE_LOCKED") => super::error::ErrorKind::Locked,
                 _ => super::error::ErrorKind::Other,
             })
     }).unwrap_or(super::error::ErrorKind::Other);
@@ -542,6 +542,10 @@ mod tests {
         assert!(error.is_foreign_key_violation());
         let error = map_statement_error("unique constraint".into(), Some("SQLITE_CONSTRAINT_UNIQUE".into()));
         assert!(error.is_unique_violation());
+        let error = map_statement_error("database is busy".into(), Some("SQLITE_BUSY_SNAPSHOT".into()));
+        assert!(matches!(error.kind(), super::super::error::ErrorKind::Busy));
+        let error = map_statement_error("database is locked".into(), Some("SQLITE_LOCKED_SHAREDCACHE".into()));
+        assert!(matches!(error.kind(), super::super::error::ErrorKind::Locked));
     }
 
     #[test]
