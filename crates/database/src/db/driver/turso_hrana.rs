@@ -649,10 +649,10 @@ mod tests {
         );
         state.requests.lock().unwrap().push(request);
         let body = concat!(
-            "{\\"baton\\":\\"b2\\",\\"base_url\\":null}\\n",
-            "{\\"type\\":\\"step_begin\\",\\"step\\":0,\\"cols\\":[{\\"name\\":\\"value\\",\\"decltype\\":null}]}\\n",
-            "{\\"type\\":\\"row\\",\\"row\\":[{\\"type\\":\\"integer\\",\\"value\\":\\"1\\"}]}\\n",
-            "{\\"type\\":\\"step_end\\",\\"affected_row_count\\":0,\\"last_insert_rowid\\":null}\\n",
+            r#"{"baton":"b2","base_url":null}"#, "\n",
+            r#"{"type":"step_begin","step":0,"cols":[{"name":"value","decltype":null}]}"#, "\n",
+            r#"{"type":"row","row":[{"type":"integer","value":"1"}]}"#, "\n",
+            r#"{"type":"step_end","affected_row_count":0,"last_insert_rowid":null}"#, "\n",
         );
         axum::response::Response::builder()
             .header(axum::http::header::CONTENT_TYPE, "application/json")
