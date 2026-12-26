@@ -21,7 +21,7 @@ database = ["dep:async-stream", "dep:fake", "dep:regex", "dep:tempfile", "larave
 database-mysql = ["database", "dep:mysql_async", "laravel_core/database-mysql"]
 database-postgres = ["database", "dep:bytes", "dep:rustls", "dep:rustls-native-certs", "dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:tokio-rustls", "dep:webpki-roots", "laravel_core/database-postgres"]
 database-sqlite = ["database", "dep:rusqlite", "laravel_core/database-sqlite"]
-database-turso = ["database", "dep:libsql", "laravel_core/database-turso"]
+database-turso = ["database", "dep:reqwest", "dep:libsql", "laravel_core/database-turso"]
 inertia = ["dep:inertia-laravel-rust", "laravel_core/inertia"]
 
 [dependencies]
@@ -29,6 +29,7 @@ laravel_core.workspace = true
 inertia-laravel-rust = { workspace = true, optional = true }
 laravel-rust-database-macros.workspace = true
 libsql = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
 anyhow.workspace = true
 async-stream = { workspace = true, optional = true }
 base64.workspace = true
