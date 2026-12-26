@@ -1,23 +1,27 @@
 # Native Turso driver
 
 This document tracks the design and acceptance criteria for a first-class Turso
-backend. Turso must be implemented through `libsql`; it must not be represented
-as a SQLite alias or routed through `rusqlite`.
+backend. The current implementation speaks the libSQL Hrana 3 HTTP protocol
+directly for remote databases; it is a distinct transport and connection type,
+not a SQLite alias and never routes through `rusqlite`. The current scope is
+remote Turso only; local `file:` databases and embedded replicas are not
+implemented.
 
 ## Connection configuration
 
 - Add a dedicated `database-turso` feature to the database crate and propagate
   it through the core and public facade feature graphs.
 - Add a typed Turso connection option/configuration type where appropriate.
-- Recognize the `libsql://` URL scheme (and document any supported local
-  `file:` mode separately).
+- Recognize `libsql://` through typed options; local `file:` mode is
+  explicitly unsupported in this remote-only implementation.
 - Support remote authentication tokens without logging or exposing secrets.
 - Reject unsupported host overrides and incompatible read/write endpoint
   combinations explicitly.
 
 ## Driver implementation
 
-- Add a Turso-specific connection and row adapter backed by `libsql`.
+- Add a Turso-specific connection and row adapter backed by the Hrana 3 HTTP
+  protocol for remote libSQL servers.
 - Add Turso variants to the internal driver options, connection, and row enums.
 - Implement connect, ping/health, close, transaction state, and initialization
   SQL behavior.
@@ -47,16 +51,17 @@ as a SQLite alias or routed through `rusqlite`.
 - [ ] Existing MySQL, PostgreSQL, and SQLite feature combinations still compile.
 - [ ] Local libsql database integration tests pass.
 - [ ] Remote Turso integration tests pass when credentials are supplied.
-- [ ] Authentication token redaction is covered by tests.
+- [x] Authentication token redaction is covered by tests.
 - [ ] CRUD, binding types, null handling, returning, transactions, and migrations
       have integration coverage.
 - [ ] Pool acquisition, timeout, close, and reconnect behavior are tested.
-- [ ] Public configuration and usage examples are documented.
+- [x] Public configuration and usage examples are documented.
 - [ ] App dependency enables `database-turso` only after the framework driver
       passes the above checks.
 
 This is a design/acceptance document, not an implementation claim. The feature
-must remain unavailable until the driver and tests are complete.
+is opt-in, but it is not production-ready until the remaining compile, protocol,
+and integration acceptance checks are complete.
 
 
 ## Repository integration map
@@ -77,16 +82,17 @@ behind the new feature so existing feature combinations remain unaffected.
 
 ## Implementation sequence
 
-1. **Confirm the libsql API and MSRV/features.** Select a pinned compatible
-   `libsql` release and verify the async builder, remote URL/token handling,
-   local database mode, transaction API, row metadata, and value types before
-   designing adapters around them.
+1. **Confirm the remote protocol contract.** The implementation currently
+   targets Hrana 3 JSON over HTTP. Verify endpoint routing, baton rotation,
+   statement/batch semantics, cursor streaming, and value encoding against the
+   protocol specification. Local database mode remains out of scope.
 2. **Land configuration and parsing.** Add the feature-gated Turso options and
    `Source` variant, URL parsing, secret-safe Debug output, and parser tests.
    At this stage, do not expose the feature as usable until the driver exists.
 3. **Land the connection/row adapter.** Implement the full internal dispatch
    contract and exhaustive parameter/row conversions, with explicit errors
-   for unsupported types or operations.
+   for unsupported types or operations. The current adapter uses Reqwest and
+   the Hrana JSON protocol rather than the `libsql` Rust crate.
 4. **Propagate the feature.** Wire `database-turso` through each crate that
    exposes database driver features, then compile the minimal and combined
    feature matrices.
@@ -110,36 +116,22 @@ behind the new feature so existing feature combinations remain unaffected.
   framework's existing cursor API?
 
 
-## Verified libsql API notes (0.10.0)
+## Verified transport contract
 
-The current docs.rs release is `libsql 0.10.0`. Its documented API provides
-`Builder::new_remote(url, auth_token).build().await` for remote HTTP databases,
-and `Builder::new_local(path).build().await` for local databases. A database
-then creates a connection with `connect()`. The dependency should use
-`default-features = false` and explicitly select the required `remote` and/or
-`core` capabilities; do not enable embedded-replica/sync features unless the
-framework intentionally supports those modes.
+The current implementation does not depend on the `libsql` Rust crate. It
+implements Hrana 3 JSON over HTTP with Reqwest and Tokio, so the relevant
+compatibility contract is the wire protocol: pipeline responses and baton
+rotation, sticky `base_url` routing, statement and batch result structures,
+cursor NDJSON framing, and SQLite value encoding. The authoritative protocol
+reference is the libSQL project's
+[Hrana 3 specification](https://github.com/tursodatabase/libsql/blob/main/docs/HRANA_3_SPEC.md).
 
-The public connection API documents:
+The adapter currently covers remote URL/token authentication, statement
+execution, conditional multi-step batches, cursor streaming, row decoding,
+transactions, and pool health/discard behavior. This does not establish
+production readiness: transport-level integration tests, live remote tests,
+and the full framework acceptance matrix are still required.
 
-- `execute(sql, params)` returning the changed-row count;
-- `query(sql, params)` returning `Rows`, with asynchronous `next()`;
-- `execute_batch` and `execute_transactional_batch`;
-- `transaction()` / `transaction_with_behavior()`;
-- `is_autocommit()`, `changes()`, and `total_changes()`.
-
-The row API exposes `column_count`, `column_name`, `column_type`, and
-`get_value`. The owned libsql value enum is deliberately small:
-`Null`, `Integer(i64)`, `Real(f64)`, `Text(String)`, and
-`Blob(Vec<u8>)`. Framework-specific values such as decimals, UUIDs, JSON,
-dates, timestamps, unsigned integers, and vectors therefore need explicit,
-documented SQLite-compatible encodings and round-trip tests; they must not be
-silently coerced.
-
-These API notes do not establish that every framework operation is already
-supported. In particular, verify statement/row ownership and `Send`
-requirements against the framework's boxed cursor stream before implementing
-the stream adapter.
 
 
 ## Additional dispatch and dialect integration points
