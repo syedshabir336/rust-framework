@@ -483,6 +483,34 @@ mod tests {
     }
 
     #[test]
+    fn splits_trigger_from_following_statements() {
+        let sql = "CREATE TRIGGER audit AFTER UPDATE ON users BEGIN INSERT INTO audit VALUES (old.id); UPDATE counters SET n = n + 1; END; SELECT 1;";
+        let statements = split_statements(sql);
+        assert_eq!(statements, vec![
+            "CREATE TRIGGER audit AFTER UPDATE ON users BEGIN INSERT INTO audit VALUES (old.id); UPDATE counters SET n = n + 1; END;",
+            "SELECT 1",
+        ]);
+    }
+
+    #[test]
+    fn recognizes_temporary_triggers_with_comments_and_case_expressions() {
+        let sql = "/* header */ CREATE TEMPORARY TRIGGER IF NOT EXISTS audit AFTER INSERT ON users BEGIN UPDATE audit SET label = CASE WHEN new.id > 0 THEN 'END;' ELSE 'other' END; INSERT INTO log VALUES ('x;y'); END; SELECT 2;";
+        let statements = split_statements(sql);
+        assert_eq!(statements.len(), 2);
+        assert!(statements[0].contains("INSERT INTO log VALUES ('x;y');"));
+        assert!(statements[0].ends_with("END;"));
+        assert_eq!(statements[1], "SELECT 2");
+    }
+
+    #[test]
+    fn does_not_treat_trigger_like_text_as_a_trigger() {
+        let sql = "SELECT 'CREATE TRIGGER x BEGIN; END;'; SELECT 2;";
+        assert_eq!(split_statements(sql), vec![
+            "SELECT 'CREATE TRIGGER x BEGIN; END;'", "SELECT 2"
+        ]);
+    }
+
+    #[test]
     fn maps_numeric_sqlite_errors_to_framework_error_kinds() {
         let error = map_statement_error("unique constraint".into(), Some("2067".into()));
         assert!(error.is_unique_violation());
