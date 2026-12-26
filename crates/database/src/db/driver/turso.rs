@@ -23,6 +23,22 @@ pub(crate) struct TursoConn {
     changes: u64,
 }
 
+/// Discards a physical connection if a streaming cursor isn't fully consumed.
+struct CursorLease {
+    broken: Arc<AtomicBool>,
+    complete: bool,
+}
+
+impl Drop for CursorLease {
+    fn drop(&mut self) {
+        // Hrana has no cursor-cancel request. If the consumer abandons the
+        // response, don't reuse a session whose server-side cursor may still be active.
+        if !self.complete {
+            self.broken.store(true, Ordering::Release);
+        }
+    }
+}
+
 impl TursoConn {
     /// Initialize the first-party HTTP transport and verify credentials within the pool deadline.
     pub(crate) async fn connect(
@@ -301,26 +317,14 @@ impl TursoConn {
         let batch = json!({ "steps": [{ "stmt": stmt }] });
         let cursor = self.cursor(batch).await;
         let mut entries = self.mark_transport_failure(cursor)?;
-        let broken = Arc::clone(&self.broken);
+        // Create the guard before constructing the lazy stream. It must also run
+        // when the caller drops the stream without polling it even once.
+        let lease = CursorLease { broken: Arc::clone(&self.broken), complete: false };
         // Keep the physical connection exclusively borrowed until the cursor has been
         // fully drained. Hrana HTTP requires requests on one baton to be serialized.
         let connection_borrow = &self.in_transaction;
         let stream = async_stream::try_stream! {
-            struct CursorLease {
-                broken: Arc<AtomicBool>,
-                complete: bool,
-            }
-            impl Drop for CursorLease {
-                fn drop(&mut self) {
-                    // Hrana has no cursor-cancel request. If the consumer abandons the
-                    // response early, discard the stream instead of reusing an uncertain baton.
-                    if !self.complete {
-                        self.broken.store(true, Ordering::Release);
-                    }
-                }
-            }
-
-            let mut lease = CursorLease { broken: Arc::clone(&broken), complete: false };
+            let mut lease = lease;
             let mut columns: Vec<String> = Vec::new();
             let mut statement_error = None;
             let mut step_started = false;
