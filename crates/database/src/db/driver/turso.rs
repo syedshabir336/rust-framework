@@ -173,7 +173,11 @@ impl TursoConn {
     }
 
     pub(crate) async fn close(mut self) {
-        let _ = self.hrana.pipeline(vec![json!({ "type": "close" })]).await;
+        // An abandoned cursor or invalid baton cannot be safely closed with another
+        // request on this HTTP stream. Let the server's idle timeout reclaim it.
+        if !self.is_closed() {
+            let _ = self.hrana.pipeline(vec![json!({ "type": "close" })]).await;
+        }
     }
 
     pub(crate) async fn execute_simple(
