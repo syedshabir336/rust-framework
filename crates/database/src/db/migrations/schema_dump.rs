@@ -193,12 +193,7 @@ pub async fn dump(connection: &Connection, path: &Path, migration_data: bool) ->
         #[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
         Driver::Sqlite => dump_sqlite(connection, migration_data).await?,
         #[cfg(feature = "database-turso")]
-        Driver::Turso => {
-            if migration_data {
-                return Err(crate::error::fail("Turso schema dumps with migration data are not supported yet; use a SQL-only schema dump"));
-            }
-            dump_sqlite(connection, false).await?
-        },
+        Driver::Turso => dump_sqlite(connection, migration_data).await?,
         #[cfg_attr(
             all(
                 feature = "database-postgres",
@@ -256,9 +251,20 @@ async fn dump_sqlite(connection: &Connection, migration_data: bool) -> Result<Ve
                 schema.push('\n');
             }
         }
-        #[cfg(not(feature = "database-sqlite"))]
-        {
-            return Err(crate::error::fail("Turso schema dumps with migration data are not supported yet"));
+        // SQLite's quote() returns a valid SQL literal for NULL, integers, reals, text,
+        // and blobs. Building INSERT statements on the server avoids a CLI dependency and
+        // preserves the exact migration names and batch numbers on remote Turso databases.
+        let rows = connection
+            .query(
+                "SELECT 'INSERT INTO migrations (id, migration, batch) VALUES (' || quote(id) || ', ' || quote(migration) || ', ' || quote(batch) || ');' AS statement FROM migrations ORDER BY id",
+            )
+            .use_write_connection()
+            .select()
+            .await?;
+        for row in &rows {
+            let statement: String = row.try_get("statement")?;
+            schema.push_str(&statement);
+            schema.push('\n');
         }
     }
 
