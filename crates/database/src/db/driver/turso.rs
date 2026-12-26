@@ -264,28 +264,39 @@ impl TursoConn {
     }
 
     /// Stream rows from Hrana's cursor endpoint; the HTTP response is consumed incrementally.
-    pub(crate) async fn query_stream(
-        &mut self,
+    pub(crate) async fn query_stream<'a>(
+        &'a mut self,
         sql: &str,
         params: &[Value<'static>],
         time_precision: u8,
-    ) -> Result<BoxStream<'static, Result<TursoRow, DatabaseError>>, DatabaseError> {
+    ) -> Result<BoxStream<'a, Result<TursoRow, DatabaseError>>, DatabaseError> {
         let stmt = statement(sql, params, time_precision, true)?;
         let batch = json!({ "steps": [{ "stmt": stmt }] });
         let mut entries = self.cursor(batch).await?;
         let broken = Arc::clone(&self.broken);
+        // Keep the physical connection exclusively borrowed until the cursor has been
+        // fully drained. Hrana HTTP requires requests on one baton to be serialized.
+        let connection_borrow = &self.in_transaction;
         let stream = async_stream::try_stream! {
-            let mut columns: Vec<String> = Vec::new();
-            while let Some(entry) = entries.next().await {
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(error) => {
-                        if error.is_lost_connection() || matches!(error, DatabaseError::Protocol(_)) {
-                            broken.store(true, Ordering::Release);
-                        }
-                        Err(error)?
+            struct CursorLease {
+                broken: Arc<AtomicBool>,
+                complete: bool,
+            }
+            impl Drop for CursorLease {
+                fn drop(&mut self) {
+                    // Hrana has no cursor-cancel request. If the consumer abandons the
+                    // response early, discard the stream instead of reusing an uncertain baton.
+                    if !self.complete {
+                        self.broken.store(true, Ordering::Release);
                     }
-                };
+                }
+            }
+
+            let mut lease = CursorLease { broken: Arc::clone(&broken), complete: false };
+            let mut columns: Vec<String> = Vec::new();
+            let mut statement_error = None;
+            while let Some(entry) = entries.next().await {
+                let entry = entry?;
                 match entry.get("type").and_then(JsonValue::as_str) {
                     Some("step_begin") => {
                         let cols = entry.get("cols").and_then(JsonValue::as_array)
@@ -299,17 +310,27 @@ impl TursoConn {
                             .ok_or_else(|| DatabaseError::Protocol("Turso cursor returned an invalid row".into()))?;
                         yield TursoRow::from_hrana(&columns, values)?;
                     }
-                    Some("step_error") | Some("error") => {
+                    Some("step_error") => {
                         let error = entry.get("error").cloned().unwrap_or(JsonValue::Null);
                         let message = error.get("message").and_then(JsonValue::as_str)
                             .unwrap_or("Turso query failed").to_owned();
                         let code = error.get("code").and_then(JsonValue::as_str).map(str::to_owned);
-                        Err(super::turso_hrana::map_statement_error(message, code))?;
+                        statement_error = Some(super::turso_hrana::map_statement_error(message, code));
+                    }
+                    Some("error") => {
+                        Err(DatabaseError::Protocol("Turso cursor returned a stream-level error".into()))?;
                     }
                     Some("step_end") => {},
                     _ => Err(DatabaseError::Protocol("unknown Turso cursor entry".into()))?,
                 }
             }
+            lease.complete = true;
+            if let Some(error) = statement_error {
+                Err(error)?;
+            }
+            // This reference intentionally lives for the stream's lifetime and prevents
+            // another request from borrowing this connection while the cursor is active.
+            let _ = connection_borrow;
         };
         Ok(Box::pin(stream))
     }
