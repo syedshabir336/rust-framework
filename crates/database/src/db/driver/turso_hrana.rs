@@ -142,6 +142,12 @@ impl HranaClient {
         let header: JsonValue = serde_json::from_slice(&header)
             .map_err(|_| DatabaseError::Protocol("invalid Turso cursor header".into()))?;
         self.baton = header.get("baton").and_then(JsonValue::as_str).map(str::to_owned);
+        if let Some(base_url) = header.get("base_url").and_then(JsonValue::as_str) {
+            let base = url::Url::parse(base_url)
+                .map_err(|_| DatabaseError::Protocol("Turso returned an invalid cursor URL".into()))?;
+            self.url = base.join("v3/pipeline")
+                .map_err(|_| DatabaseError::Protocol("Turso returned an invalid cursor URL".into()))?;
+        }
 
         let stream = async_stream::try_stream! {
             loop {
@@ -191,9 +197,11 @@ pub(super) fn map_statement_error(message: String, code: Option<String>) -> Data
 
 fn transport_error(timeout: bool, _connect: bool) -> DatabaseError {
     if timeout {
-        // A timeout is ambiguous: the server may have committed a write. Do not mark the
-        // session as safely retryable; return the timeout without automatic replay.
-        DatabaseError::Protocol("Turso request timed out".into())
+        // The server may have committed a write, and the next baton is unknown. Discard
+        // this session, but never replay the operation automatically.
+        DatabaseError::Io(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset, "Turso request timed out; session discarded",
+        ))
     } else {
         DatabaseError::Io(std::io::Error::new(
             std::io::ErrorKind::ConnectionReset, "Turso HTTP transport failed",
