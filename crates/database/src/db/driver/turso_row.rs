@@ -8,33 +8,25 @@ use crate::numeric::Decimal;
 use jiff::{Timestamp, civil::{Date, DateTime, Time}};
 use uuid::Uuid;
 
-/// An owned libSQL row. Values are copied out so rows remain usable after the cursor advances.
+/// A SQLite-compatible scalar received from the Hrana wire protocol.
+#[derive(Clone, Debug)]
+pub(crate) enum TursoValue {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+/// An owned row decoded directly from the Hrana wire protocol.
 pub(crate) struct TursoRow {
     columns: Vec<String>,
-    values: Vec<libsql::Value>,
+    values: Vec<TursoValue>,
 }
 
 impl fmt::Debug for TursoRow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TursoRow").field("columns", &self.columns).finish_non_exhaustive()
-    }
-}
-
-impl TryFrom<libsql::Row> for TursoRow {
-    type Error = DatabaseError;
-
-    fn try_from(row: libsql::Row) -> Result<Self, Self::Error> {
-        let count = usize::try_from(row.column_count())
-            .map_err(|_| DatabaseError::Protocol("invalid Turso column count".into()))?;
-        let mut columns = Vec::with_capacity(count);
-        let mut values = Vec::with_capacity(count);
-        for index in 0..count {
-            columns.push(row.column_name(index as i32).unwrap_or("").to_owned());
-            values.push(row.get_value(index as i32).map_err(|_| {
-                DatabaseError::Protocol("failed to read Turso row value".into())
-            })?);
-        }
-        Ok(Self { columns, values })
     }
 }
 
@@ -52,30 +44,30 @@ impl TursoRow {
             let kind = value.get("type").and_then(serde_json::Value::as_str)
                 .ok_or_else(|| DatabaseError::Protocol("Turso cursor value omitted its type".into()))?;
             match kind {
-                "null" => Ok(libsql::Value::Null),
+                "null" => Ok(TursoValue::Null),
                 "integer" => {
                     let value = value.get("value").and_then(serde_json::Value::as_str)
                         .ok_or_else(|| DatabaseError::Protocol("invalid Turso integer value".into()))?;
                     let value = value.parse::<i64>()
                         .map_err(|_| DatabaseError::Protocol("Turso integer was out of range".into()))?;
-                    Ok(libsql::Value::Integer(value))
+                    Ok(TursoValue::Integer(value))
                 }
                 "float" => {
                     let value = value.get("value").and_then(serde_json::Value::as_f64)
                         .ok_or_else(|| DatabaseError::Protocol("invalid Turso float value".into()))?;
-                    Ok(libsql::Value::Real(value))
+                    Ok(TursoValue::Real(value))
                 }
                 "text" => {
                     let value = value.get("value").and_then(serde_json::Value::as_str)
                         .ok_or_else(|| DatabaseError::Protocol("invalid Turso text value".into()))?;
-                    Ok(libsql::Value::Text(value.to_owned()))
+                    Ok(TursoValue::Text(value.to_owned()))
                 }
                 "blob" => {
                     let value = value.get("base64").and_then(serde_json::Value::as_str)
                         .ok_or_else(|| DatabaseError::Protocol("invalid Turso blob value".into()))?;
                     let bytes = base64::engine::general_purpose::STANDARD.decode(value)
                         .map_err(|_| DatabaseError::Protocol("invalid base64 blob from Turso".into()))?;
-                    Ok(libsql::Value::Blob(bytes))
+                    Ok(TursoValue::Blob(bytes))
                 }
                 _ => Err(DatabaseError::Protocol("unknown Turso value type".into())),
             }
@@ -102,14 +94,14 @@ impl TursoRow {
     }
 
     pub(crate) fn is_null(&self, index: usize) -> Result<bool, DatabaseError> {
-        self.values.get(index).map(|value| matches!(value, libsql::Value::Null))
+        self.values.get(index).map(|value| matches!(value, TursoValue::Null))
             .ok_or_else(|| DatabaseError::ColumnNotFound(index.to_string()))
     }
 
-    fn value_ref(&self, index: usize) -> crate::Result<&libsql::Value> {
+    fn value_ref(&self, index: usize) -> crate::Result<&TursoValue> {
         let value = self.values.get(index)
             .ok_or_else(|| DatabaseError::ColumnNotFound(index.to_string()))?;
-        if matches!(value, libsql::Value::Null) {
+        if matches!(value, TursoValue::Null) {
             return Err(crate::error::fail("unexpected null value"));
         }
         Ok(value)
@@ -117,55 +109,55 @@ impl TursoRow {
 
     pub(crate) fn raw_column(&self, index: usize) -> crate::Result<RawColumn<'_>> {
         match self.value_ref(index)? {
-            libsql::Value::Text(text) => Ok(RawColumn { type_name: "text", bytes: text.as_bytes() }),
-            libsql::Value::Blob(bytes) => Ok(RawColumn { type_name: "blob", bytes }),
+            TursoValue::Text(text) => Ok(RawColumn { type_name: "text", bytes: text.as_bytes() }),
+            TursoValue::Blob(bytes) => Ok(RawColumn { type_name: "blob", bytes }),
             value => Err(type_mismatch("RawColumn", value)),
         }
     }
 
     pub(crate) fn decode_bool(&self, index: usize) -> crate::Result<bool> {
         match self.value_ref(index)? {
-            libsql::Value::Integer(value) => Ok(*value != 0),
+            TursoValue::Integer(value) => Ok(*value != 0),
             value => Err(type_mismatch("bool", value)),
         }
     }
     pub(crate) fn decode_i64(&self, index: usize) -> crate::Result<i64> {
         match self.value_ref(index)? {
-            libsql::Value::Integer(value) => Ok(*value),
+            TursoValue::Integer(value) => Ok(*value),
             value => Err(type_mismatch("i64", value)),
         }
     }
     pub(crate) fn decode_f32(&self, index: usize) -> crate::Result<f32> {
         match self.value_ref(index)? {
-            libsql::Value::Real(value) => Ok(*value as f32),
-            libsql::Value::Integer(value) => Ok(*value as f32),
+            TursoValue::Real(value) => Ok(*value as f32),
+            TursoValue::Integer(value) => Ok(*value as f32),
             value => Err(type_mismatch("f32", value)),
         }
     }
     pub(crate) fn decode_f64(&self, index: usize) -> crate::Result<f64> {
         match self.value_ref(index)? {
-            libsql::Value::Real(value) => Ok(*value),
-            libsql::Value::Integer(value) => Ok(*value as f64),
+            TursoValue::Real(value) => Ok(*value),
+            TursoValue::Integer(value) => Ok(*value as f64),
             value => Err(type_mismatch("f64", value)),
         }
     }
     pub(crate) fn decode_string(&self, index: usize) -> crate::Result<String> {
         match self.value_ref(index)? {
-            libsql::Value::Text(value) => Ok(value.clone()),
+            TursoValue::Text(value) => Ok(value.clone()),
             value => Err(type_mismatch("String", value)),
         }
     }
     pub(crate) fn decode_bytes(&self, index: usize) -> crate::Result<Vec<u8>> {
         match self.value_ref(index)? {
-            libsql::Value::Blob(value) => Ok(value.clone()),
-            libsql::Value::Text(value) => Ok(value.as_bytes().to_vec()),
+            TursoValue::Blob(value) => Ok(value.clone()),
+            TursoValue::Text(value) => Ok(value.as_bytes().to_vec()),
             value => Err(type_mismatch("Vec<u8>", value)),
         }
     }
     pub(crate) fn decode_json<T: serde::de::DeserializeOwned>(&self, index: usize) -> crate::Result<T> {
         match self.value_ref(index)? {
-            libsql::Value::Text(value) => Ok(serde_json::from_str(value)?),
-            libsql::Value::Blob(value) => Ok(serde_json::from_slice(value)?),
+            TursoValue::Text(value) => Ok(serde_json::from_str(value)?),
+            TursoValue::Blob(value) => Ok(serde_json::from_slice(value)?),
             value => Err(type_mismatch("Json", value)),
         }
     }
@@ -174,9 +166,9 @@ impl TursoRow {
     }
     pub(crate) fn decode_decimal(&self, index: usize) -> crate::Result<Decimal> {
         match self.value_ref(index)? {
-            libsql::Value::Integer(value) => Ok((*value).into()),
-            libsql::Value::Real(value) => Ok(format!("{value:.14e}").parse::<Decimal>()?.normalized()),
-            libsql::Value::Text(value) => Ok(value.parse()?),
+            TursoValue::Integer(value) => Ok((*value).into()),
+            TursoValue::Real(value) => Ok(format!("{value:.14e}").parse::<Decimal>()?.normalized()),
+            TursoValue::Text(value) => Ok(value.parse()?),
             value => Err(type_mismatch("Decimal", value)),
         }
     }
@@ -194,23 +186,23 @@ impl TursoRow {
     }
     pub(crate) fn value(&self, index: usize) -> crate::Result<crate::db::Value<'static>> {
         match self.values.get(index) {
-            Some(libsql::Value::Null) => Ok(crate::db::Value::Text(None)),
-            Some(libsql::Value::Integer(value)) => Ok((*value).into()),
-            Some(libsql::Value::Real(value)) => Ok((*value).into()),
-            Some(libsql::Value::Text(value)) => Ok(value.clone().into()),
-            Some(libsql::Value::Blob(value)) => Ok(value.clone().into()),
+            Some(TursoValue::Null) => Ok(crate::db::Value::Text(None)),
+            Some(TursoValue::Integer(value)) => Ok((*value).into()),
+            Some(TursoValue::Real(value)) => Ok((*value).into()),
+            Some(TursoValue::Text(value)) => Ok(value.clone().into()),
+            Some(TursoValue::Blob(value)) => Ok(value.clone().into()),
             None => Err(DatabaseError::ColumnNotFound(index.to_string()).into()),
         }
     }
 }
 
-fn type_mismatch(expected: &str, actual: &libsql::Value) -> crate::Error {
+fn type_mismatch(expected: &str, actual: &TursoValue) -> crate::Error {
     let kind = match actual {
-        libsql::Value::Null => "NULL",
-        libsql::Value::Integer(_) => "INTEGER",
-        libsql::Value::Real(_) => "REAL",
-        libsql::Value::Text(_) => "TEXT",
-        libsql::Value::Blob(_) => "BLOB",
+        TursoValue::Null => "NULL",
+        TursoValue::Integer(_) => "INTEGER",
+        TursoValue::Real(_) => "REAL",
+        TursoValue::Text(_) => "TEXT",
+        TursoValue::Blob(_) => "BLOB",
     };
     crate::error::fail(format!(
         "mismatched types; Rust type `{expected}` is not compatible with Turso type `{kind}`"
@@ -222,7 +214,7 @@ fn type_mismatch(expected: &str, actual: &libsql::Value) -> crate::Error {
 mod tests {
     use super::*;
 
-    fn row(values: Vec<libsql::Value>) -> TursoRow {
+    fn row(values: Vec<TursoValue>) -> TursoRow {
         let columns = (0..values.len()).map(|index| format!("column_{index}")).collect();
         TursoRow { columns, values }
     }
@@ -230,11 +222,11 @@ mod tests {
     #[test]
     fn decodes_sqlite_compatible_scalars() {
         let row = row(vec![
-            libsql::Value::Integer(1),
-            libsql::Value::Integer(42),
-            libsql::Value::Real(3.5),
-            libsql::Value::Text("hello".into()),
-            libsql::Value::Blob(vec![1, 2, 3]),
+            TursoValue::Integer(1),
+            TursoValue::Integer(42),
+            TursoValue::Real(3.5),
+            TursoValue::Text("hello".into()),
+            TursoValue::Blob(vec![1, 2, 3]),
         ]);
         assert!(row.decode_bool(0).unwrap());
         assert_eq!(row.decode_i64(1).unwrap(), 42);
@@ -245,7 +237,7 @@ mod tests {
 
     #[test]
     fn nulls_and_missing_columns_are_distinguished() {
-        let row = row(vec![libsql::Value::Null]);
+        let row = row(vec![TursoValue::Null]);
         assert!(row.is_null(0).unwrap());
         assert!(row.decode_i64(0).is_err());
         assert!(row.check_position(1).is_err());
@@ -254,8 +246,8 @@ mod tests {
     #[test]
     fn decodes_json_and_decimal_text() {
         let row = row(vec![
-            libsql::Value::Text(r#"{"answer":42}"#.into()),
-            libsql::Value::Text("12.50".into()),
+            TursoValue::Text(r#"{"answer":42}"#.into()),
+            TursoValue::Text("12.50".into()),
         ]);
         let json: serde_json::Value = row.decode_json(0).unwrap();
         assert_eq!(json["answer"], 42);
