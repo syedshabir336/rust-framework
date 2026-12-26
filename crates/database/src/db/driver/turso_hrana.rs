@@ -254,6 +254,90 @@ pub(crate) fn statement(
     }))
 }
 
+/// Split SQL at statement boundaries while preserving semicolons inside quoted strings,
+/// identifiers, and comments. This intentionally handles SQLite's lexical quoting rules.
+pub(crate) fn split_statements(sql: &str) -> Vec<&str> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum State { Normal, Single, Double, Backtick, Bracket, LineComment, BlockComment }
+    let bytes = sql.as_bytes();
+    let mut state = State::Normal;
+    let mut start = 0;
+    let mut statements = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let current = bytes[i];
+        let next = bytes.get(i + 1).copied();
+        match state {
+            State::Normal => match (current, next) {
+                (b'\'', _) => state = State::Single,
+                (b'"', _) => state = State::Double,
+                (b'`', _) => state = State::Backtick,
+                (b'[', _) => state = State::Bracket,
+                (b'-', Some(b'-')) => { state = State::LineComment; i += 1; }
+                (b'/', Some(b'*')) => { state = State::BlockComment; i += 1; }
+                (b';', _) => {
+                    let part = sql[start..i].trim();
+                    if !part.is_empty() { statements.push(part); }
+                    start = i + 1;
+                }
+                _ => {}
+            },
+            State::Single if current == b'\'' => {
+                if next == Some(b'\'') { i += 1; } else { state = State::Normal; }
+            }
+            State::Double if current == b'"' => {
+                if next == Some(b'"') { i += 1; } else { state = State::Normal; }
+            }
+            State::Backtick if current == b'`' => {
+                if next == Some(b'`') { i += 1; } else { state = State::Normal; }
+            }
+            State::Bracket if current == b']' => state = State::Normal,
+            State::LineComment if current == b'\n' => state = State::Normal,
+            State::BlockComment if current == b'*' && next == Some(b'/') => {
+                state = State::Normal; i += 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let tail = sql[start..].trim();
+    if !tail.is_empty() { statements.push(tail); }
+    statements
+}
+
+/// Count positional placeholders, ignoring quoted text and SQL comments.
+pub(crate) fn positional_parameter_count(sql: &str) -> usize {
+    let bytes = sql.as_bytes();
+    let mut state = 0_u8; // normal, single, double, backtick, bracket, line comment, block comment
+    let mut count = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let current = bytes[i];
+        let next = bytes.get(i + 1).copied();
+        match state {
+            0 => match (current, next) {
+                (b'\'', _) => state = 1,
+                (b'"', _) => state = 2,
+                (b'`', _) => state = 3,
+                (b'[', _) => state = 4,
+                (b'-', Some(b'-')) => { state = 5; i += 1; }
+                (b'/', Some(b'*')) => { state = 6; i += 1; }
+                (b'?', _) => count += 1,
+                _ => {}
+            },
+            1 if current == b'\'' => { if next == Some(b'\'') { i += 1; } else { state = 0; } }
+            2 if current == b'"' => { if next == Some(b'"') { i += 1; } else { state = 0; } }
+            3 if current == b'`' => { if next == Some(b'`') { i += 1; } else { state = 0; } }
+            4 if current == b']' => state = 0,
+            5 if current == b'\n' => state = 0,
+            6 if current == b'*' && next == Some(b'/') => { state = 0; i += 1; }
+            _ => {}
+        }
+        i += 1;
+    }
+    count
+}
+
 /// Construct a sequential Hrana batch. Each statement keeps its own positional arguments.
 pub(crate) fn batch(
     statements: &[(&str, &[Value<'static>])],
