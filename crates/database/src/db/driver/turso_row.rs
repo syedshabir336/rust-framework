@@ -39,6 +39,52 @@ impl TryFrom<libsql::Row> for TursoRow {
 }
 
 impl TursoRow {
+    /// Build an owned row from a Hrana cursor row entry and its preceding column metadata.
+    pub(crate) fn from_hrana(
+        columns: &[String],
+        values: &[serde_json::Value],
+    ) -> Result<Self, DatabaseError> {
+        use base64::Engine as _;
+        if columns.len() != values.len() {
+            return Err(DatabaseError::Protocol("Turso cursor row width did not match its columns".into()));
+        }
+        let values = values.iter().map(|value| {
+            let kind = value.get("type").and_then(serde_json::Value::as_str)
+                .ok_or_else(|| DatabaseError::Protocol("Turso cursor value omitted its type".into()))?;
+            match kind {
+                "null" => Ok(libsql::Value::Null),
+                "integer" => {
+                    let value = value.get("value").and_then(serde_json::Value::as_str)
+                        .ok_or_else(|| DatabaseError::Protocol("invalid Turso integer value".into()))?;
+                    let value = value.parse::<i64>()
+                        .map_err(|_| DatabaseError::Protocol("Turso integer was out of range".into()))?;
+                    Ok(libsql::Value::Integer(value))
+                }
+                "float" => {
+                    let value = value.get("value").and_then(serde_json::Value::as_f64)
+                        .ok_or_else(|| DatabaseError::Protocol("invalid Turso float value".into()))?;
+                    Ok(libsql::Value::Real(value))
+                }
+                "text" => {
+                    let value = value.get("value").and_then(serde_json::Value::as_str)
+                        .ok_or_else(|| DatabaseError::Protocol("invalid Turso text value".into()))?;
+                    Ok(libsql::Value::Text(value.to_owned()))
+                }
+                "blob" => {
+                    let value = value.get("base64").and_then(serde_json::Value::as_str)
+                        .ok_or_else(|| DatabaseError::Protocol("invalid Turso blob value".into()))?;
+                    let bytes = base64::engine::general_purpose::STANDARD.decode(value)
+                        .map_err(|_| DatabaseError::Protocol("invalid base64 blob from Turso".into()))?;
+                    Ok(libsql::Value::Blob(bytes))
+                }
+                _ => Err(DatabaseError::Protocol("unknown Turso value type".into())),
+            }
+        }).collect::<Result<Vec<_>, DatabaseError>>()?;
+        Ok(Self { columns: columns.to_vec(), values })
+    }
+}
+
+impl TursoRow {
     pub(crate) fn len(&self) -> usize { self.values.len() }
 
     pub(crate) fn column_names(&self) -> Vec<&str> {
