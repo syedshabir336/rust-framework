@@ -57,7 +57,6 @@ impl MissingDatabase {
                 (name, source)
             }
             #[cfg(feature = "database-sqlite")]
-            #[cfg(feature = "database-sqlite")]
             DriverOptions::Sqlite(_) => unreachable!("only PostgreSQL and MySQL report a missing database"),
             #[cfg(feature = "database-turso")]
             DriverOptions::Turso(_) => {
