@@ -360,6 +360,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn splits_sql_without_breaking_quoted_semicolons_or_comments() {
+        let statements = split_statements(
+            "INSERT INTO t VALUES ('a;b'); -- ignored;\\nUPDATE t SET v = ?; /* ; */ SELECT \";\""
+        );
+        assert_eq!(statements.len(), 3);
+        assert_eq!(positional_parameter_count(statements[1]), 1);
+        assert_eq!(positional_parameter_count(statements[2]), 0);
+    }
+
+    #[test]
     fn maps_libsql_url_to_hrana_https_endpoint() {
         let url = endpoint("libsql://demo.turso.io", "pipeline").unwrap();
         assert_eq!(url.as_str(), "https://demo.turso.io/v3/pipeline");
