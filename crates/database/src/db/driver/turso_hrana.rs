@@ -33,7 +33,7 @@ pub(crate) fn endpoint(database_url: &str, path: &str) -> Result<url::Url, Datab
     }
     if url.scheme() == "http" {
         let host = url.host_str().unwrap_or_default();
-        let local = host == "localhost" || host == "127.0.0.1" || host == "[::1]";
+        let local = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]";
         if !local {
             return Err(DatabaseError::Encode(
                 "Turso authentication tokens require HTTPS; plain HTTP is only allowed for localhost".into(),
@@ -430,6 +430,12 @@ mod tests {
     fn maps_libsql_url_to_hrana_https_endpoint() {
         let url = endpoint("libsql://demo.turso.io", "pipeline").unwrap();
         assert_eq!(url.as_str(), "https://demo.turso.io/v3/pipeline");
+    }
+
+    #[test]
+    fn rejects_plain_http_for_remote_turso_hosts() {
+        assert!(endpoint("http://db.example.com", "pipeline").is_err());
+        assert!(endpoint("http://localhost:8080", "pipeline").is_ok());
     }
 
     #[test]
