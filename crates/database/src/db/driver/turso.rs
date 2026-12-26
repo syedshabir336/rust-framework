@@ -437,4 +437,18 @@ mod tests {
             "last_insert_rowid": "not-an-integer",
         })).is_err());
     }
+
+    #[test]
+    fn dropping_an_unfinished_cursor_lease_discards_its_connection() {
+        let broken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        drop(super::CursorLease { broken: std::sync::Arc::clone(&broken), complete: false });
+        assert!(broken.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_fully_consumed_cursor_lease_keeps_its_connection_healthy() {
+        let broken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        drop(super::CursorLease { broken: std::sync::Arc::clone(&broken), complete: true });
+        assert!(!broken.load(std::sync::atomic::Ordering::Acquire));
+    }
 }
