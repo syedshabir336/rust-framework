@@ -220,6 +220,20 @@ mod tests {
     }
 
     #[test]
+    fn decodes_hrana_wire_values_including_blobs_and_large_integers() {
+        let columns = vec!["id".to_owned(), "payload".to_owned(), "name".to_owned()];
+        let values = vec![
+            serde_json::json!({ "type": "integer", "value": i64::MAX.to_string() }),
+            serde_json::json!({ "type": "blob", "base64": "AAH/" }),
+            serde_json::json!({ "type": "text", "value": "turso" }),
+        ];
+        let row = TursoRow::from_hrana(&columns, &values).unwrap();
+        assert_eq!(row.decode_i64(0).unwrap(), i64::MAX);
+        assert_eq!(row.decode_bytes(1).unwrap(), vec![0, 1, 255]);
+        assert_eq!(row.decode_string(2).unwrap(), "turso");
+    }
+
+    #[test]
     fn decodes_sqlite_compatible_scalars() {
         let row = row(vec![
             TursoValue::Integer(1),
