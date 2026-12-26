@@ -40,7 +40,7 @@ pub(crate) fn endpoint(database_url: &str, path: &str) -> Result<url::Url, Datab
             ));
         }
     }
-    let prefix = url.path().trim_end_matches('/');
+    let prefix = url.path().trim_end_matches('/').to_owned();
     url.set_path(&format!("{prefix}/v3/{path}"));
     url.set_query(None);
     url.set_fragment(None);
@@ -117,7 +117,8 @@ impl HranaClient {
         batch: JsonValue,
     ) -> Result<futures_util::stream::BoxStream<'static, Result<JsonValue, DatabaseError>>, DatabaseError> {
         let mut cursor_url = self.url.clone();
-        cursor_url.set_path(&cursor_url.path().replace("/pipeline", "/cursor"));
+        let cursor_path = cursor_url.path().replace("/pipeline", "/cursor");
+        cursor_url.set_path(&cursor_path);
         let response = self.http
             .post(cursor_url)
             .bearer_auth(&self.token)
