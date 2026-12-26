@@ -187,7 +187,9 @@ fn protocol_response_error(status: u16, body: &str) -> DatabaseError {
     let message = serde_json::from_str::<JsonValue>(body).ok()
         .and_then(|value| value.get("message").and_then(JsonValue::as_str).map(str::to_owned))
         .unwrap_or_else(|| format!("Turso returned HTTP {status}"));
-    DatabaseError::Protocol(message)
+    // Hrana specifies that an HTTP-level failure invalidates the stream baton.
+    // Represent it as a broken session so the pool discards this physical lease.
+    DatabaseError::Io(std::io::Error::new(std::io::ErrorKind::ConnectionAborted, message))
 }
 
 /// Encode a framework value using Hrana's lossless JSON value representation.
