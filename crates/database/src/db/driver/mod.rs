@@ -427,7 +427,7 @@ impl DriverConn {
                 #[cfg(feature = "database-sqlite")]
                 Self::Sqlite(conn) => conn.close().await,
                 #[cfg(feature = "database-turso")]
-                Self::Turso(_conn) => {},
+                Self::Turso(conn) => conn.close().await,
             }
         })
     }
