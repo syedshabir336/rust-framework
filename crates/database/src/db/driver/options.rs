@@ -121,6 +121,12 @@ impl DriverOptions {
             }
             #[cfg(feature = "database-turso")]
             Driver::Turso => Ok(Self::Turso(resolve_turso_options(source, host)?)),
+            #[cfg(not(all(
+                feature = "database-postgres",
+                feature = "database-mysql",
+                feature = "database-sqlite",
+                feature = "database-turso"
+            )))]
             _ => Err(crate::error::fail("database connection uses a disabled driver")),
         }
     }
