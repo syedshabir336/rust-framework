@@ -279,8 +279,9 @@ impl TursoConn {
                 return Err(super::turso_hrana::map_statement_error(message, code));
             }
             if step.is_null() {
-                output.push((Vec::new(), super::DriverResult::default()));
-                continue;
+                return self.mark_transport_failure(Err(DatabaseError::Protocol(
+                    "Turso batch unexpectedly skipped a statement".into(),
+                )));
             }
             let rows = self.mark_transport_failure(Self::decode_rows(step))?;
             let metadata = self.save_metadata(step)?;
