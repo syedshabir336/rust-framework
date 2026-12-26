@@ -345,7 +345,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 quote = "1"
 redis = { version = "1.7", default-features = false, features = ["acl", "cluster-async", "connection-manager", "geospatial", "script", "streams", "tokio-comp", "tokio-rustls-comp"] }
 regex = "1"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "multipart", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "multipart", "stream", "json"] }
 rstest = { version = "0.26", default-features = false }
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
