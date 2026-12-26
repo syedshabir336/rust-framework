@@ -8,6 +8,8 @@ pub(crate) mod options;
 pub(crate) mod turso;
 #[cfg(feature = "database-turso")]
 pub(crate) mod turso_row;
+#[cfg(feature = "database-turso")]
+mod turso_hrana;
 #[cfg(feature = "database-postgres")]
 pub(crate) mod postgres;
 #[cfg(feature = "database-sqlite")]
