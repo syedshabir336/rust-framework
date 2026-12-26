@@ -91,6 +91,9 @@ impl HranaClient {
         &mut self,
         requests: Vec<JsonValue>,
     ) -> Result<Vec<JsonValue>, DatabaseError> {
+        let expects_close = requests.iter().any(|request| {
+            request.get("type").and_then(JsonValue::as_str) == Some("close")
+        });
         let response = self.http
             .post(self.url.clone())
             .bearer_auth(&self.token)
@@ -109,21 +112,30 @@ impl HranaClient {
         let body: JsonValue = response.json().await
             .map_err(|_| DatabaseError::Protocol("invalid response from Turso".into()))?;
         self.baton = body.get("baton").and_then(JsonValue::as_str).map(str::to_owned);
+        if self.baton.is_none() && !expects_close {
+            return Err(DatabaseError::Protocol("Turso unexpectedly closed the Hrana stream".into()));
+        }
         if let Some(base_url) = body.get("base_url").and_then(JsonValue::as_str) {
             self.url = routed_endpoint(base_url, "pipeline")?;
         }
 
         let results = body.get("results").and_then(JsonValue::as_array)
             .ok_or_else(|| DatabaseError::Protocol("Turso response omitted pipeline results".into()))?;
+        if results.len() != requests.len() {
+            return Err(DatabaseError::Protocol("Turso pipeline response count did not match its requests".into()));
+        }
         results.iter().map(|result| {
-            if result.get("type").and_then(JsonValue::as_str) == Some("error") {
-                let error = result.get("error").cloned().unwrap_or(JsonValue::Null);
-                let message = error.get("message").and_then(JsonValue::as_str)
-                    .unwrap_or("Turso statement failed").to_owned();
-                let code = error.get("code").and_then(JsonValue::as_str).map(str::to_owned);
-                Err(map_statement_error(message, code))
-            } else {
-                Ok(result.get("response").cloned().unwrap_or(JsonValue::Null))
+            match result.get("type").and_then(JsonValue::as_str) {
+                Some("error") => {
+                    let error = result.get("error").cloned().unwrap_or(JsonValue::Null);
+                    let message = error.get("message").and_then(JsonValue::as_str)
+                        .unwrap_or("Turso statement failed").to_owned();
+                    let code = error.get("code").and_then(JsonValue::as_str).map(str::to_owned);
+                    Err(map_statement_error(message, code))
+                }
+                Some("ok") => result.get("response").cloned()
+                    .ok_or_else(|| DatabaseError::Protocol("Turso pipeline result omitted its response".into())),
+                _ => Err(DatabaseError::Protocol("Turso pipeline returned an unknown result type".into())),
             }
         }).collect()
     }
@@ -169,6 +181,9 @@ impl HranaClient {
         let header: JsonValue = serde_json::from_slice(&header)
             .map_err(|_| DatabaseError::Protocol("invalid Turso cursor header".into()))?;
         self.baton = header.get("baton").and_then(JsonValue::as_str).map(str::to_owned);
+        if self.baton.is_none() {
+            return Err(DatabaseError::Protocol("Turso cursor response omitted its stream baton".into()));
+        }
         if let Some(base_url) = header.get("base_url").and_then(JsonValue::as_str) {
             self.url = routed_endpoint(base_url, "pipeline")?;
         }
