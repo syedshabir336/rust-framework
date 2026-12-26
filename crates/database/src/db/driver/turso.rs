@@ -280,8 +280,23 @@ fn map_error_with_state(error: libsql::Error, broken: &AtomicBool) -> DatabaseEr
 }
 
 fn map_error(error: libsql::Error) -> DatabaseError {
-    // Keep provider details private: error text may contain request metadata or credentials.
-    // Classify known transport/session failures so the pool will not recycle this lease.
+    // libSQL reports SQLite engine failures with the extended SQLite result code.
+    // Preserve that code and normalize constraint/busy/locked errors just like the
+    // local SQLite adapter, so callers can use the same error predicates for Turso.
+    if let libsql::Error::SqliteFailure(code, message) = error {
+        let kind = super::error::classify_sqlite(code);
+        return DatabaseError::Database(super::ServerError {
+            message,
+            code: Some(code.to_string()),
+            mysql_errno: None,
+            constraint: None,
+            routine: None,
+            kind,
+        });
+    }
+
+    // Keep provider details private: transport errors can contain request metadata or
+    // credentials. Classify known session failures so the pool will discard this lease.
     let message = error.to_string().to_ascii_lowercase();
     let lost_connection = [
         "connection reset",
@@ -295,6 +310,10 @@ fn map_error(error: libsql::Error) -> DatabaseError {
         "transaction has been lost",
         "connection closed",
         "failed to connect",
+        "connectionfailed",
+        "connection failed",
+        "http2 stream",
+        "hyper::error",
     ]
     .iter()
     .any(|needle| message.contains(needle));
