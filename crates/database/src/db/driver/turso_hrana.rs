@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn splits_sql_without_breaking_quoted_semicolons_or_comments() {
         let statements = split_statements(
-            "INSERT INTO t VALUES ('a;b'); -- ignored;\\nUPDATE t SET v = ?; /* ; */ SELECT \";\""
+            "INSERT INTO t VALUES ('a;b'); -- ignored;\nUPDATE t SET v = ?; /* ; */ SELECT \";\""
         );
         assert_eq!(statements.len(), 3);
         assert_eq!(positional_parameter_count(statements[1]), 1);
