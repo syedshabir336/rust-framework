@@ -459,6 +459,13 @@ mod tests {
     }
 
     #[test]
+    fn keeps_sqlite_trigger_body_as_one_statement() {
+        let sql = "CREATE TRIGGER audit_update AFTER UPDATE ON users BEGIN INSERT INTO audit VALUES (old.id); UPDATE counters SET n = n + 1; END;";
+        let statements = split_statements(sql);
+        assert_eq!(statements, vec![sql]);
+    }
+
+    #[test]
     fn maps_numeric_sqlite_errors_to_framework_error_kinds() {
         let error = map_statement_error("unique constraint".into(), Some("2067".into()));
         assert!(error.is_unique_violation());
