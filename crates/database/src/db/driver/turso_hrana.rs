@@ -433,6 +433,8 @@ mod tests {
         assert!(error.is_unique_violation());
         let error = map_statement_error("foreign key constraint".into(), Some("787".into()));
         assert!(error.is_foreign_key_violation());
+        let error = map_statement_error("unique constraint".into(), Some("SQLITE_CONSTRAINT_UNIQUE".into()));
+        assert!(error.is_unique_violation());
     }
 
     #[test]
