@@ -304,7 +304,7 @@ dotenvy = "0.15"
 email_address = { version = "0.2.9", default-features = false }
 fake = "5.1"
 fixed_decimal = "0.7"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 getrandom = "0.4"
 hex = "0.4"
 hmac = "0.13"
