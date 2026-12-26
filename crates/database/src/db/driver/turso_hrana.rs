@@ -366,7 +366,7 @@ pub(crate) fn positional_parameter_count(sql: &str) -> usize {
         let next = bytes.get(i + 1).copied();
         match state {
             0 => match (current, next) {
-                (b'\\'', _) => state = 1,
+                (b'\'', _) => state = 1,
                 (b'"', _) => state = 2,
                 (b'`', _) => state = 3,
                 (b'[', _) => state = 4,
@@ -396,11 +396,11 @@ pub(crate) fn positional_parameter_count(sql: &str) -> usize {
                 }
                 _ => {}
             },
-            1 if current == b'\\'' => { if next == Some(b'\\'') { i += 1; } else { state = 0; } }
+            1 if current == b'\'' => { if next == Some(b'\'') { i += 1; } else { state = 0; } }
             2 if current == b'"' => { if next == Some(b'"') { i += 1; } else { state = 0; } }
             3 if current == b'`' => { if next == Some(b'`') { i += 1; } else { state = 0; } }
             4 if current == b']' => state = 0,
-            5 if current == b'\\n' => state = 0,
+            5 if current == b'\n' => state = 0,
             6 if current == b'*' && next == Some(b'/') => { state = 0; i += 1; }
             _ => {}
         }
