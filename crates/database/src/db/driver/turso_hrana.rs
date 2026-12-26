@@ -47,6 +47,26 @@ pub(crate) fn endpoint(database_url: &str, path: &str) -> Result<url::Url, Datab
     Ok(url)
 }
 
+/// Resolve a server-provided sticky-routing URL without allowing credentials or
+/// bearer-token downgrade to an insecure remote HTTP endpoint.
+fn routed_endpoint(base_url: &str, path: &str) -> Result<url::Url, DatabaseError> {
+    let base = url::Url::parse(base_url)
+        .map_err(|_| DatabaseError::Protocol("Turso returned an invalid stream URL".into()))?;
+    if !base.username().is_empty() || base.password().is_some() {
+        return Err(DatabaseError::Protocol("Turso returned a stream URL containing credentials".into()));
+    }
+    if base.scheme() != "https" {
+        let host = base.host_str().unwrap_or_default();
+        let local = base.scheme() == "http"
+            && (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]");
+        if !local {
+            return Err(DatabaseError::Protocol("Turso returned an insecure stream URL".into()));
+        }
+    }
+    base.join(&format!("v3/{path}"))
+        .map_err(|_| DatabaseError::Protocol("Turso returned an invalid stream URL".into()))
+}
+
 /// Stateful HTTP client for one Hrana stream. The baton is advanced after every request.
 pub(crate) struct HranaClient {
     http: reqwest::Client,
@@ -90,10 +110,7 @@ impl HranaClient {
             .map_err(|_| DatabaseError::Protocol("invalid response from Turso".into()))?;
         self.baton = body.get("baton").and_then(JsonValue::as_str).map(str::to_owned);
         if let Some(base_url) = body.get("base_url").and_then(JsonValue::as_str) {
-            let base = url::Url::parse(base_url)
-                .map_err(|_| DatabaseError::Protocol("Turso returned an invalid stream URL".into()))?;
-            self.url = base.join("v3/pipeline")
-                .map_err(|_| DatabaseError::Protocol("Turso returned an invalid stream URL".into()))?;
+            self.url = routed_endpoint(base_url, "pipeline")?;
         }
 
         let results = body.get("results").and_then(JsonValue::as_array)
@@ -153,10 +170,7 @@ impl HranaClient {
             .map_err(|_| DatabaseError::Protocol("invalid Turso cursor header".into()))?;
         self.baton = header.get("baton").and_then(JsonValue::as_str).map(str::to_owned);
         if let Some(base_url) = header.get("base_url").and_then(JsonValue::as_str) {
-            let base = url::Url::parse(base_url)
-                .map_err(|_| DatabaseError::Protocol("Turso returned an invalid cursor URL".into()))?;
-            self.url = base.join("v3/pipeline")
-                .map_err(|_| DatabaseError::Protocol("Turso returned an invalid cursor URL".into()))?;
+            self.url = routed_endpoint(base_url, "pipeline")?;
         }
 
         let stream = async_stream::try_stream! {
@@ -479,6 +493,14 @@ mod tests {
     fn maps_libsql_url_to_hrana_https_endpoint() {
         let url = endpoint("libsql://demo.turso.io", "pipeline").unwrap();
         assert_eq!(url.as_str(), "https://demo.turso.io/v3/pipeline");
+    }
+
+    #[test]
+    fn rejects_unsafe_server_routing_urls() {
+        assert!(routed_endpoint("http://attacker.example", "pipeline").is_err());
+        assert!(routed_endpoint("https://user:pass@example.com", "pipeline").is_err());
+        assert!(routed_endpoint("https://region.turso.io/", "pipeline").is_ok());
+        assert!(routed_endpoint("http://localhost:8080/", "pipeline").is_ok());
     }
 
     #[test]
