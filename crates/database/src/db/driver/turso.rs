@@ -216,7 +216,9 @@ impl TursoConn {
         let mut sets = Vec::new();
         while let Some(statement_rows) = batch.next_stmt_row() {
             let Some(mut rows) = statement_rows else {
-                // A conditional batch statement may be skipped; continue to later statements.
+                // Preserve statement order and result-set cardinality for statements such as
+                // INSERT/UPDATE/DELETE that execute successfully but return no rows.
+                sets.push(Vec::new());
                 continue;
             };
             let mut result = Vec::new();
