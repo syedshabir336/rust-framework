@@ -450,10 +450,18 @@ pub(crate) fn batch(
 ) -> Result<JsonValue, DatabaseError> {
     let steps = statements
         .iter()
-        .map(|(sql, params)| {
-            Ok(json!({
+        .enumerate()
+        .map(|(index, (sql, params))| {
+            let mut step = json!({
                 "stmt": statement(sql, params, time_precision, want_rows)?,
-            }))
+            });
+            // SQLite's execute_batch stops at the first failing statement. Hrana
+            // steps are unconditional by default, so explicitly chain each step
+            // to the success of its predecessor.
+            if index > 0 {
+                step["condition"] = json!({ "type": "ok", "step": index - 1 });
+            }
+            Ok(step)
         })
         .collect::<Result<Vec<_>, DatabaseError>>()?;
     Ok(json!({ "steps": steps }))
@@ -553,5 +561,17 @@ mod tests {
         let values = [Value::BigInteger(Some(7))];
         let batch = batch(&[("INSERT INTO t VALUES (?)", &values)], 6, false).unwrap();
         assert_eq!(batch["steps"][0]["stmt"]["args"][0]["value"], "7");
+        let chained = batch(
+            &[
+                ("INSERT INTO t VALUES (?)", &values),
+                ("SELECT ?", &values),
+                ("DELETE FROM t", &[]),
+            ],
+            6,
+            true,
+        ).unwrap();
+        assert!(chained["steps"][0].get("condition").is_none());
+        assert_eq!(chained["steps"][1]["condition"], json!({ "type": "ok", "step": 0 }));
+        assert_eq!(chained["steps"][2]["condition"], json!({ "type": "ok", "step": 1 }));
     }
 }
