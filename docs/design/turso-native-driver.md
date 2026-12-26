@@ -169,7 +169,8 @@ unsupported vectors and for remote operations that require a local SQLite
 binary archive.
 
 Do not treat the opt-in feature as production-ready until the remaining
-acceptance checks pass. In particular, the next work is protocol-level mock
-tests and live remote integration coverage for CRUD, bindings, returning,
-transactions, migrations, cursor cancellation/discard, pool timeouts, and
-reconnection.
+acceptance checks pass. A basic mock test now covers HTTP authentication,
+baton rotation across pipeline/cursor requests, NDJSON cursor framing, and
+stream closure. The next work is broader protocol-level failure coverage and
+live remote integration tests for CRUD, bindings, returning, transactions,
+migrations, cursor cancellation/discard, pool timeouts, and reconnection.
