@@ -299,7 +299,7 @@ pub(crate) fn classify_mysql(errno: u16, state: &str, message: &str) -> ErrorKin
     }
 }
 
-#[cfg(feature = "database-sqlite")]
+#[cfg(any(feature = "database-sqlite", feature = "database-turso"))]
 pub(crate) fn classify_sqlite(extended_code: i32) -> ErrorKind {
     match extended_code {
         1555 | 2067 | 2579 => ErrorKind::UniqueViolation,
