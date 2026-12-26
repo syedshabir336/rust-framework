@@ -416,6 +416,19 @@ mod tests {
     }
 
     #[test]
+    fn maps_sqlite_constraint_and_lock_errors_to_shared_server_kinds() {
+        let unique = map_error(libsql::Error::SqliteFailure(2067, "unique constraint".into()));
+        assert!(unique.is_unique_violation());
+        assert_eq!(unique.as_server_error().and_then(|error| error.code.as_deref()), Some("2067"));
+
+        let foreign_key = map_error(libsql::Error::SqliteFailure(787, "foreign key constraint".into()));
+        assert!(foreign_key.is_foreign_key_violation());
+
+        let busy = map_error(libsql::Error::SqliteFailure(5, "database is busy".into()));
+        assert_eq!(busy.as_server_error().map(|error| error.kind), Some(super::super::error::ErrorKind::Busy));
+    }
+
+    #[test]
     fn encodes_null_and_scalar_values() {
         let values = [
             Value::Boolean(None),
