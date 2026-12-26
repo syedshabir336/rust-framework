@@ -870,6 +870,20 @@ fn lazy_pools(entry: &Entry, endpoint: Option<&Endpoint>, mode: &Mode) -> Result
             entry.name
         )));
     }
+    #[cfg(feature = "database-turso")]
+    if config.password_provider.is_some() && expected == Driver::Turso {
+        return Err(crate::error::fail(format!(
+            "database `{}` has a password provider, but Turso authentication uses the token in TursoOptions",
+            entry.name
+        )));
+    }
+    #[cfg(feature = "database-turso")]
+    if expected == Driver::Turso && (config.read.is_some() || config.write.is_some()) {
+        return Err(crate::error::fail(format!(
+            "database `{}` uses Turso, which doesn't support separate read or write endpoints",
+            entry.name
+        )));
+    }
 
     let statements = Arc::new(config.init_sql.clone());
     targets
