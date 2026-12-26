@@ -622,11 +622,11 @@ impl DriverConn {
             Self::Turso(conn) => {
                 let sets = conn.query_batch(sql, params, time_precision).await?;
                 sets.into_iter()
-                    .map(|rows| {
+                    .map(|(rows, result)| {
                         rows.into_iter()
-                            .map(|row| TursoRow::try_from(row).map(DriverRow::Turso))
-                            .collect::<Result<Vec<_>, _>>()
-                            .map(|rows| (rows, DriverResult::default()))
+                            .map(|row| Ok(DriverRow::Turso(row)))
+                            .collect::<Result<Vec<_>, DatabaseError>>()
+                            .map(|rows| (rows, result))
                     })
                     .collect()
             },
