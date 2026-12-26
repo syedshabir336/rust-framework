@@ -412,7 +412,7 @@ impl DriverConn {
                 #[cfg(feature = "database-sqlite")]
                 Self::Sqlite(conn) => Ok(!conn.is_autocommit().await?),
                 #[cfg(feature = "database-turso")]
-                Self::Turso(conn) => Ok(!conn.is_autocommit()),
+                Self::Turso(conn) => conn.is_autocommit().await.map(|is_autocommit| !is_autocommit),
             }
         })
     }
