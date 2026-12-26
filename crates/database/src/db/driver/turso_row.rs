@@ -30,30 +30,6 @@ impl fmt::Debug for TursoRow {
     }
 }
 
-impl TryFrom<libsql::Row> for TursoRow {
-    type Error = DatabaseError;
-
-    fn try_from(row: libsql::Row) -> Result<Self, Self::Error> {
-        let count = usize::try_from(row.column_count())
-            .map_err(|_| DatabaseError::Protocol("invalid Turso column count".into()))?;
-        let mut columns = Vec::with_capacity(count);
-        let mut values = Vec::with_capacity(count);
-        for index in 0..count {
-            columns.push(row.column_name(index as i32).unwrap_or("").to_owned());
-            let value = row.get_value(index as i32)
-                .map_err(|_| DatabaseError::Protocol("failed to read Turso row value".into()))?;
-            values.push(match value {
-                libsql::Value::Null => TursoValue::Null,
-                libsql::Value::Integer(value) => TursoValue::Integer(value),
-                libsql::Value::Real(value) => TursoValue::Real(value),
-                libsql::Value::Text(value) => TursoValue::Text(value),
-                libsql::Value::Blob(value) => TursoValue::Blob(value),
-            });
-        }
-        Ok(Self { columns, values })
-    }
-}
-
 impl TursoRow {
     /// Build an owned row from a Hrana cursor row entry and its preceding column metadata.
     pub(crate) fn from_hrana(
