@@ -252,20 +252,20 @@ impl<'a> Schema<'a> {
         let joined = connection.joined(None)?.is_some();
         match connection.driver().sql_dialect() {
             #[cfg(feature = "database-postgres")]
-            Driver::Postgres if !joined => {
+            SqlDialect::Postgres if !joined => {
                 let mut tx = connection.begin().await?;
                 tx.query("set constraints all deferred").statement().await?;
                 finish(tx, Verify::Nothing, callback).await
             }
             #[cfg(feature = "database-postgres")]
-            Driver::Postgres => {
+            SqlDialect::Postgres => {
                 let checks = ("SET CONSTRAINTS ALL DEFERRED", "SET CONSTRAINTS ALL IMMEDIATE");
                 in_transaction(connection, checks, Verify::Nothing, callback).await
             }
             #[cfg(feature = "database-mysql")]
-            Driver::MySql | Driver::MariaDb if !joined => without_checks(connection, Verify::Nothing, callback).await,
+            SqlDialect::MySql | SqlDialect::MariaDb if !joined => without_checks(connection, Verify::Nothing, callback).await,
             #[cfg(feature = "database-mysql")]
-            Driver::MySql | Driver::MariaDb => {
+            SqlDialect::MySql | SqlDialect::MariaDb => {
                 let checks = ("SET FOREIGN_KEY_CHECKS = 0", "SET FOREIGN_KEY_CHECKS = 1");
                 in_transaction(connection, checks, Verify::Nothing, callback).await
             }
