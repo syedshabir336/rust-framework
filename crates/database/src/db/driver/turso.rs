@@ -387,12 +387,19 @@ impl TursoConn {
     pub(crate) async fn column_names(
         &mut self,
         sql: &str,
-        params: &[Value<'static>],
-        time_precision: u8,
+        _params: &[Value<'static>],
+        _time_precision: u8,
     ) -> Result<Vec<String>, DatabaseError> {
-        let result = self.execute_statement(sql, params, time_precision, false).await?;
+        // Hrana's describe request parses the statement without executing it, so
+        // asking for metadata cannot accidentally run an INSERT or other side effect.
+        let responses = self.pipeline(vec![json!({ "type": "describe", "sql": sql })]).await;
+        let responses = self.mark_transport_failure(responses)?;
+        let result = responses.first()
+            .and_then(|response| response.get("result"))
+            .ok_or_else(|| DatabaseError::Protocol("Turso describe response omitted its result".into()));
+        let result = self.mark_transport_failure(result)?;
         let columns = result.get("cols").and_then(JsonValue::as_array)
-            .ok_or_else(|| DatabaseError::Protocol("Turso result omitted column metadata".into()))?
+            .ok_or_else(|| DatabaseError::Protocol("Turso describe result omitted column metadata".into()))?
             .iter().map(|column| {
                 column.get("name").and_then(JsonValue::as_str).unwrap_or("").to_owned()
             }).collect();
