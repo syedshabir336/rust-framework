@@ -610,7 +610,8 @@ mod tests {
             Some("Bearer mock-token"),
         );
         state.requests.lock().unwrap().push(request.clone());
-        let closing = request["requests"][0]["type"] == "close";
+        let request_type = request["requests"][0]["type"].as_str().unwrap_or("");
+        let closing = request_type == "close";
         let baton = if closing {
             JsonValue::Null
         } else if request["baton"].is_null() {
@@ -618,10 +619,10 @@ mod tests {
         } else {
             json!("b3")
         };
-        let response = if closing {
-            json!({ "type": "close" })
-        } else {
-            json!({
+        let response = match request_type {
+            "close" => json!({ "type": "close" }),
+            "get_autocommit" => json!({ "type": "get_autocommit", "is_autocommit": true }),
+            _ => json!({
                 "type": "execute",
                 "result": {
                     "cols": [],
@@ -629,7 +630,7 @@ mod tests {
                     "affected_row_count": 0,
                     "last_insert_rowid": null,
                 },
-            })
+            }),
         };
         axum::Json(json!({
             "baton": baton,
@@ -692,6 +693,9 @@ mod tests {
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[1]["row"][0]["value"], "1");
 
+        let autocommit = client.pipeline(vec![json!({ "type": "get_autocommit" })]).await.unwrap();
+        assert_eq!(autocommit[0]["is_autocommit"], true);
+
         let closed = client.pipeline(vec![json!({ "type": "close" })]).await.unwrap();
         assert_eq!(closed[0]["type"], "close");
 
@@ -699,6 +703,7 @@ mod tests {
         assert!(requests[0]["baton"].is_null());
         assert_eq!(requests[1]["baton"], "b1");
         assert_eq!(requests[2]["baton"], "b2");
+        assert_eq!(requests[3]["baton"], "b3");
         server.abort();
     }
 
