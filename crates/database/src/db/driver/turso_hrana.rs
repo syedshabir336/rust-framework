@@ -31,6 +31,15 @@ pub(crate) fn endpoint(database_url: &str, path: &str) -> Result<url::Url, Datab
             "credentials must be supplied using the Turso auth token, not embedded in the URL".into(),
         ));
     }
+    if url.scheme() == "http" {
+        let host = url.host_str().unwrap_or_default();
+        let local = host == "localhost" || host == "127.0.0.1" || host == "[::1]";
+        if !local {
+            return Err(DatabaseError::Encode(
+                "Turso authentication tokens require HTTPS; plain HTTP is only allowed for localhost".into(),
+            ));
+        }
+    }
     let prefix = url.path().trim_end_matches('/');
     url.set_path(&format!("{prefix}/v3/{path}"));
     url.set_query(None);
