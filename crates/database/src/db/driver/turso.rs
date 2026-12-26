@@ -256,8 +256,9 @@ impl TursoConn {
         for (index, step) in step_results.iter().enumerate() {
             if let Some(error) = step_errors.and_then(|errors| errors.get(index)).filter(|error| !error.is_null()) {
                 let message = error.get("message").and_then(JsonValue::as_str)
-                    .unwrap_or("Turso batch statement failed");
-                return Err(DatabaseError::Protocol(message.to_owned()));
+                    .unwrap_or("Turso batch statement failed").to_owned();
+                let code = error.get("code").and_then(JsonValue::as_str).map(str::to_owned);
+                return Err(super::turso_hrana::map_statement_error(message, code));
             }
             if step.is_null() {
                 output.push((Vec::new(), super::DriverResult::default()));
@@ -307,9 +308,11 @@ impl TursoConn {
                         yield TursoRow::from_hrana(&columns, values)?;
                     }
                     Some("step_error") | Some("error") => {
-                        let message = entry.get("error").and_then(|error| error.get("message"))
-                            .and_then(JsonValue::as_str).unwrap_or("Turso query failed");
-                        Err(DatabaseError::Protocol(message.to_owned()))?;
+                        let error = entry.get("error").cloned().unwrap_or(JsonValue::Null);
+                        let message = error.get("message").and_then(JsonValue::as_str)
+                            .unwrap_or("Turso query failed").to_owned();
+                        let code = error.get("code").and_then(JsonValue::as_str).map(str::to_owned);
+                        Err(super::turso_hrana::map_statement_error(message, code))?;
                     }
                     Some("step_end") => {},
                     _ => Err(DatabaseError::Protocol("unknown Turso cursor entry".into()))?,
