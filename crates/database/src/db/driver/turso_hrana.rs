@@ -304,6 +304,22 @@ pub(crate) fn statement(
 /// Split SQL at statement boundaries while preserving semicolons inside quoted strings,
 /// identifiers, and comments. This intentionally handles SQLite's lexical quoting rules.
 pub(crate) fn split_statements(sql: &str) -> Vec<&str> {
+    // SQLite trigger bodies contain internal semicolons between statements. A
+    // lexical semicolon splitter cannot safely separate those from outer SQL.
+    // Keep a trigger definition intact; Hrana will execute it as one statement.
+    // If callers append another statement, SQLite/Hrana returns a clear SQL error
+    // rather than accidentally executing fragments of the trigger body.
+    let leading = sql.trim_start().to_ascii_uppercase();
+    let is_trigger = leading.starts_with("CREATE TRIGGER ")
+        || leading.starts_with("CREATE TEMP TRIGGER ")
+        || leading.starts_with("CREATE TEMPORARY TRIGGER ")
+        || leading.starts_with("CREATE\nTRIGGER ")
+        || leading.starts_with("CREATE\nTEMP TRIGGER ")
+        || leading.starts_with("CREATE\nTEMPORARY TRIGGER ");
+    if is_trigger {
+        let statement = sql.trim();
+        return if statement.is_empty() { Vec::new() } else { vec![statement] };
+    }
     #[derive(Clone, Copy, PartialEq)]
     enum State { Normal, Single, Double, Backtick, Bracket, LineComment, BlockComment }
     let bytes = sql.as_bytes();
