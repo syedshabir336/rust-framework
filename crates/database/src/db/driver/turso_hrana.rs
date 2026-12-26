@@ -90,9 +90,11 @@ impl HranaClient {
             .ok_or_else(|| DatabaseError::Protocol("Turso response omitted pipeline results".into()))?;
         results.iter().map(|result| {
             if result.get("type").and_then(JsonValue::as_str) == Some("error") {
-                let error = result.get("error").and_then(|e| e.get("message"))
-                    .and_then(JsonValue::as_str).unwrap_or("Turso statement failed");
-                Err(DatabaseError::Protocol(error.to_owned()))
+                let error = result.get("error").cloned().unwrap_or(JsonValue::Null);
+                let message = error.get("message").and_then(JsonValue::as_str)
+                    .unwrap_or("Turso statement failed").to_owned();
+                let code = error.get("code").and_then(JsonValue::as_str).map(str::to_owned);
+                Err(map_statement_error(message, code))
             } else {
                 Ok(result.get("response").cloned().unwrap_or(JsonValue::Null))
             }
@@ -169,6 +171,21 @@ impl HranaClient {
         };
         Ok(Box::pin(stream))
     }
+}
+
+fn map_statement_error(message: String, code: Option<String>) -> DatabaseError {
+    let kind = code.as_deref()
+        .and_then(|code| code.parse::<i32>().ok())
+        .map(super::error::classify_sqlite)
+        .unwrap_or(super::error::ErrorKind::Other);
+    DatabaseError::Database(super::error::ServerError {
+        message,
+        code,
+        mysql_errno: None,
+        constraint: None,
+        routine: None,
+        kind,
+    })
 }
 
 fn transport_error(timeout: bool, connect: bool) -> DatabaseError {
