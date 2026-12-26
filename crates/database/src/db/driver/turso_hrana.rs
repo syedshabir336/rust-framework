@@ -354,16 +354,19 @@ pub(crate) fn split_statements(sql: &str) -> Vec<&str> {
 
 /// Count positional placeholders, ignoring quoted text and SQL comments.
 pub(crate) fn positional_parameter_count(sql: &str) -> usize {
+    use std::collections::HashSet;
+
     let bytes = sql.as_bytes();
     let mut state = 0_u8; // normal, single, double, backtick, bracket, line comment, block comment
-    let mut count = 0;
+    let mut next_index = 0_usize;
+    let mut named = HashSet::new();
     let mut i = 0;
     while i < bytes.len() {
         let current = bytes[i];
         let next = bytes.get(i + 1).copied();
         match state {
             0 => match (current, next) {
-                (b'\'', _) => state = 1,
+                (b'\\'', _) => state = 1,
                 (b'"', _) => state = 2,
                 (b'`', _) => state = 3,
                 (b'[', _) => state = 4,
@@ -374,26 +377,36 @@ pub(crate) fn positional_parameter_count(sql: &str) -> usize {
                     while end < bytes.len() && bytes[end].is_ascii_digit() { end += 1; }
                     if end > i + 1 {
                         if let Ok(index) = sql[i + 1..end].parse::<usize>() {
-                            count = count.max(index);
+                            next_index = next_index.max(index);
                         }
                         i = end - 1;
                     } else {
-                        count += 1;
+                        next_index += 1;
                     }
-                },
+                }
+                (b':' | b'@' | b'$', Some(first)) if first.is_ascii_alphanumeric() || first == b'_' => {
+                    let mut end = i + 2;
+                    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+                        end += 1;
+                    }
+                    if named.insert(&sql[i..end]) {
+                        next_index += 1;
+                    }
+                    i = end - 1;
+                }
                 _ => {}
             },
-            1 if current == b'\'' => { if next == Some(b'\'') { i += 1; } else { state = 0; } }
+            1 if current == b'\\'' => { if next == Some(b'\\'') { i += 1; } else { state = 0; } }
             2 if current == b'"' => { if next == Some(b'"') { i += 1; } else { state = 0; } }
             3 if current == b'`' => { if next == Some(b'`') { i += 1; } else { state = 0; } }
             4 if current == b']' => state = 0,
-            5 if current == b'\n' => state = 0,
+            5 if current == b'\\n' => state = 0,
             6 if current == b'*' && next == Some(b'/') => { state = 0; i += 1; }
             _ => {}
         }
         i += 1;
     }
-    count
+    next_index
 }
 
 /// Construct a sequential Hrana batch. Each statement keeps its own positional arguments.
