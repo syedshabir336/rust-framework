@@ -192,47 +192,88 @@ impl TursoConn {
         rows.next().await.map_err(|error| map_error(error))
     }
 
-    /// Fetch statement result sets using libSQL's remote batch protocol.
-    /// The batch API intentionally has no parameter binding; callers with parameters
-    /// receive an explicit error rather than silently executing only the first statement.
+    /// Execute a parameterized Hrana batch and preserve each step's rows and metadata.
     pub(crate) async fn query_batch(
         &mut self,
         sql: &str,
         params: &[Value<'static>],
         time_precision: u8,
-    ) -> Result<Vec<Vec<libsql::Row>>, DatabaseError> {
-        let map_error = self.error_mapper();
-        if !params.is_empty() {
-            // libSQL's batch endpoint has no parameter API. A single parameterized statement
-            // can still use the ordinary query endpoint and is represented as one result set.
-            let normalized = sql.trim_end().strip_suffix(';').unwrap_or(sql.trim_end());
-            if normalized.contains(';') {
+    ) -> Result<Vec<(Vec<super::turso_row::TursoRow>, super::DriverResult)>, DatabaseError> {
+        let statements = super::turso_hrana::split_statements(sql);
+        if statements.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // The framework batch API accepts one flat positional parameter slice. Distribute
+        // it across SQL statements by each statement's placeholder count, preserving order.
+        let mut offset = 0;
+        let mut statement_params = Vec::with_capacity(statements.len());
+        for statement in &statements {
+            let count = super::turso_hrana::positional_parameter_count(statement);
+            let end = offset.checked_add(count)
+                .ok_or_else(|| DatabaseError::Encode("too many Turso query parameters".into()))?;
+            if end > params.len() {
                 return Err(DatabaseError::Encode(
-                    "Turso multi-statement batches do not support bound parameters".into(),
+                    "not enough positional parameters for Turso batch".into(),
                 ));
             }
-            return self.query_all(sql, params, time_precision).await.map(|rows| vec![rows]);
+            statement_params.push((*statement, &params[offset..end]));
+            offset = end;
         }
-        let mut batch = if let Some(transaction) = &self.transaction {
-            transaction.execute_batch(sql).await.map_err(|error| map_error(error))?
-        } else {
-            self.connection.execute_batch(sql).await.map_err(|error| map_error(error))?
-        };
-        let mut sets = Vec::new();
-        while let Some(statement_rows) = batch.next_stmt_row() {
-            let Some(mut rows) = statement_rows else {
-                // Preserve statement order and result-set cardinality for statements such as
-                // INSERT/UPDATE/DELETE that execute successfully but return no rows.
-                sets.push(Vec::new());
-                continue;
-            };
-            let mut result = Vec::new();
-            while let Some(row) = rows.next().await.map_err(|error| map_error(error))? {
-                result.push(row);
+        if offset != params.len() {
+            return Err(DatabaseError::Encode(
+                "too many positional parameters for Turso batch".into(),
+            ));
+        }
+
+        let batch = super::turso_hrana::batch(&statement_params, time_precision, true)?;
+        let responses = self.hrana.pipeline(vec![serde_json::json!({
+            "type": "batch",
+            "batch": batch,
+        })]).await?;
+        let result = responses.first()
+            .and_then(|response| response.get("result"))
+            .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted its result".into()))?;
+        let step_results = result.get("step_results").and_then(serde_json::Value::as_array)
+            .ok_or_else(|| DatabaseError::Protocol("Turso batch response omitted step results".into()))?;
+        let step_errors = result.get("step_errors").and_then(serde_json::Value::as_array);
+
+        let mut output = Vec::with_capacity(step_results.len());
+        for (index, step) in step_results.iter().enumerate() {
+            if let Some(error) = step_errors.and_then(|errors| errors.get(index))
+                .filter(|error| !error.is_null())
+            {
+                let message = error.get("message").and_then(serde_json::Value::as_str)
+                    .unwrap_or("Turso batch statement failed");
+                return Err(DatabaseError::Protocol(message.to_owned()));
             }
-            sets.push(result);
+            if step.is_null() {
+                output.push((Vec::new(), super::DriverResult::default()));
+                continue;
+            }
+            let columns = step.get("cols").and_then(serde_json::Value::as_array)
+                .ok_or_else(|| DatabaseError::Protocol("Turso batch step omitted columns".into()))?
+                .iter()
+                .map(|column| column.get("name").and_then(serde_json::Value::as_str).unwrap_or("").to_owned())
+                .collect::<Vec<_>>();
+            let rows = step.get("rows").and_then(serde_json::Value::as_array)
+                .ok_or_else(|| DatabaseError::Protocol("Turso batch step omitted rows".into()))?
+                .iter()
+                .map(|row| {
+                    let values = row.as_array()
+                        .ok_or_else(|| DatabaseError::Protocol("invalid Turso batch row".into()))?;
+                    super::turso_row::TursoRow::from_hrana(&columns, values)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let rows_affected = step.get("affected_row_count")
+                .and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let last_insert_id = step.get("last_insert_rowid")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|value| value.parse::<i64>().ok())
+                .map(super::LastInsertId::Signed);
+            output.push((rows, super::DriverResult { rows_affected, last_insert_id }));
         }
-        Ok(sets)
+        Ok(output)
     }
 
     /// Stream rows from Hrana's HTTP cursor endpoint without buffering the result set.
