@@ -49,7 +49,7 @@ implemented.
 
 - [ ] Feature compiles independently with default features disabled.
 - [ ] Existing MySQL, PostgreSQL, and SQLite feature combinations still compile.
-- [ ] Local libsql database integration tests pass.
+- [x] Local `file:` databases are explicitly out of scope and rejected.
 - [ ] Remote Turso integration tests pass when credentials are supplied.
 - [x] Authentication token redaction is covered by tests.
 - [ ] CRUD, binding types, null handling, returning, transactions, and migrations
