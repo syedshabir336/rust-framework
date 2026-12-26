@@ -50,7 +50,8 @@ impl TursoConn {
         result: Result<T, DatabaseError>,
     ) -> Result<T, DatabaseError> {
         if let Err(error) = &result {
-            if error.is_lost_connection() {
+            if error.is_lost_connection() || matches!(error, DatabaseError::Protocol(_)) {
+                // A malformed Hrana response leaves the baton/session state uncertain.
                 self.broken.store(true, Ordering::Release);
             }
         }
@@ -279,7 +280,7 @@ impl TursoConn {
                 let entry = match entry {
                     Ok(entry) => entry,
                     Err(error) => {
-                        if error.is_lost_connection() {
+                        if error.is_lost_connection() || matches!(error, DatabaseError::Protocol(_)) {
                             broken.store(true, Ordering::Release);
                         }
                         Err(error)?
