@@ -410,6 +410,14 @@ mod tests {
     }
 
     #[test]
+    fn maps_numeric_sqlite_errors_to_framework_error_kinds() {
+        let error = map_statement_error("unique constraint".into(), Some("2067".into()));
+        assert!(error.is_unique_violation());
+        let error = map_statement_error("foreign key constraint".into(), Some("787".into()));
+        assert!(error.is_foreign_key_violation());
+    }
+
+    #[test]
     fn maps_libsql_url_to_hrana_https_endpoint() {
         let url = endpoint("libsql://demo.turso.io", "pipeline").unwrap();
         assert_eq!(url.as_str(), "https://demo.turso.io/v3/pipeline");
