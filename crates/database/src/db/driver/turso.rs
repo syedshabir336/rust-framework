@@ -280,10 +280,19 @@ impl TursoConn {
         let stmt = statement(sql, params, time_precision, true)?;
         let batch = json!({ "steps": [{ "stmt": stmt }] });
         let mut entries = self.cursor(batch).await?;
+        let broken = Arc::clone(&self.broken);
         let stream = async_stream::try_stream! {
             let mut columns: Vec<String> = Vec::new();
             while let Some(entry) = entries.next().await {
-                let entry = entry?;
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        if error.is_lost_connection() {
+                            broken.store(true, Ordering::Release);
+                        }
+                        Err(error)?
+                    }
+                };
                 match entry.get("type").and_then(JsonValue::as_str) {
                     Some("step_begin") => {
                         let cols = entry.get("cols").and_then(JsonValue::as_array)
