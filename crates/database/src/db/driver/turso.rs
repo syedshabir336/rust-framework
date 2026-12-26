@@ -311,22 +311,36 @@ impl TursoConn {
             let mut lease = CursorLease { broken: Arc::clone(&broken), complete: false };
             let mut columns: Vec<String> = Vec::new();
             let mut statement_error = None;
+            let mut step_started = false;
+            let mut step_finished = false;
             while let Some(entry) = entries.next().await {
                 let entry = entry?;
                 match entry.get("type").and_then(JsonValue::as_str) {
                     Some("step_begin") => {
+                        if step_started || step_finished || entry.get("step").and_then(JsonValue::as_u64) != Some(0) {
+                            Err(DatabaseError::Protocol("Turso cursor returned an invalid step-begin entry".into()))?;
+                        }
                         let cols = entry.get("cols").and_then(JsonValue::as_array)
                             .ok_or_else(|| DatabaseError::Protocol("Turso cursor omitted column metadata".into()))?;
                         columns = cols.iter().map(|column| {
                             column.get("name").and_then(JsonValue::as_str).unwrap_or("").to_owned()
                         }).collect();
+                        step_started = true;
                     }
                     Some("row") => {
+                        if !step_started || step_finished || statement_error.is_some() {
+                            Err(DatabaseError::Protocol("Turso cursor returned a row outside an active step".into()))?;
+                        }
                         let values = entry.get("row").and_then(JsonValue::as_array)
                             .ok_or_else(|| DatabaseError::Protocol("Turso cursor returned an invalid row".into()))?;
                         yield TursoRow::from_hrana(&columns, values)?;
                     }
                     Some("step_error") => {
+                        if step_finished || statement_error.is_some()
+                            || entry.get("step").and_then(JsonValue::as_u64) != Some(0)
+                        {
+                            Err(DatabaseError::Protocol("Turso cursor returned an invalid step-error entry".into()))?;
+                        }
                         let error = entry.get("error").cloned().unwrap_or(JsonValue::Null);
                         let message = error.get("message").and_then(JsonValue::as_str)
                             .unwrap_or("Turso query failed").to_owned();
@@ -336,9 +350,17 @@ impl TursoConn {
                     Some("error") => {
                         Err(DatabaseError::Protocol("Turso cursor returned a stream-level error".into()))?;
                     }
-                    Some("step_end") => {},
+                    Some("step_end") => {
+                        if !step_started || step_finished || statement_error.is_some() {
+                            Err(DatabaseError::Protocol("Turso cursor returned an invalid step-end entry".into()))?;
+                        }
+                        step_finished = true;
+                    }
                     _ => Err(DatabaseError::Protocol("unknown Turso cursor entry".into()))?,
                 }
+            }
+            if !step_finished && statement_error.is_none() {
+                Err(DatabaseError::Protocol("Turso cursor ended before its step completed".into()))?;
             }
             lease.complete = true;
             if let Some(error) = statement_error {
