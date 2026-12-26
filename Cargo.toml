@@ -261,7 +261,6 @@ laravel_ai = { package = "laravel-rust-ai", path = "crates/ai", version = "=0.5.
 laravel_reverb = { package = "laravel-rust-reverb", path = "crates/reverb", version = "=0.5.0", default-features = false }
 laravel_redis = { package = "laravel-rust-redis", path = "crates/redis", version = "=0.5.0", default-features = false }
 laravel_database = { package = "laravel-rust-database", path = "crates/database", version = "=0.5.0", default-features = false }
-libsql = { version = "0.10", default-features = false, features = ["remote"] }
 laravel_console = { package = "laravel-rust-console", path = "crates/console", version = "=0.5.0", default-features = false }
 laravel_core = { package = "laravel-rust-core", path = "crates/core", version = "=0.5.0", default-features = false }
 laravel_inflector = { package = "laravel-rust-inflector", path = "crates/inflector", version = "=0.5.0" }
