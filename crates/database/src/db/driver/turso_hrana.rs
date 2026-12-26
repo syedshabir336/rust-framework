@@ -594,4 +594,112 @@ mod tests {
         assert_eq!(chained["steps"][1]["condition"], json!({ "type": "ok", "step": 0 }));
         assert_eq!(chained["steps"][2]["condition"], json!({ "type": "ok", "step": 1 }));
     }
+
+    #[derive(Clone, Default)]
+    struct MockHranaState {
+        requests: std::sync::Arc<std::sync::Mutex<Vec<JsonValue>>>,
+    }
+
+    async fn mock_pipeline(
+        axum::extract::State(state): axum::extract::State<MockHranaState>,
+        headers: axum::http::HeaderMap,
+        axum::Json(request): axum::Json<JsonValue>,
+    ) -> axum::Json<JsonValue> {
+        assert_eq!(
+            headers.get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok()),
+            Some("Bearer mock-token"),
+        );
+        state.requests.lock().unwrap().push(request.clone());
+        let closing = request["requests"][0]["type"] == "close";
+        let baton = if closing {
+            JsonValue::Null
+        } else if request["baton"].is_null() {
+            json!("b1")
+        } else {
+            json!("b3")
+        };
+        let response = if closing {
+            json!({ "type": "close" })
+        } else {
+            json!({
+                "type": "execute",
+                "result": {
+                    "cols": [],
+                    "rows": [],
+                    "affected_row_count": 0,
+                    "last_insert_rowid": null,
+                },
+            })
+        };
+        axum::Json(json!({
+            "baton": baton,
+            "base_url": null,
+            "results": [{ "type": "ok", "response": response }],
+        }))
+    }
+
+    async fn mock_cursor(
+        axum::extract::State(state): axum::extract::State<MockHranaState>,
+        headers: axum::http::HeaderMap,
+        axum::Json(request): axum::Json<JsonValue>,
+    ) -> axum::response::Response {
+        assert_eq!(
+            headers.get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok()),
+            Some("Bearer mock-token"),
+        );
+        state.requests.lock().unwrap().push(request);
+        let body = concat!(
+            "{\\"baton\\":\\"b2\\",\\"base_url\\":null}\\n",
+            "{\\"type\\":\\"step_begin\\",\\"step\\":0,\\"cols\\":[{\\"name\\":\\"value\\",\\"decltype\\":null}]}\\n",
+            "{\\"type\\":\\"row\\",\\"row\\":[{\\"type\\":\\"integer\\",\\"value\\":\\"1\\"}]}\\n",
+            "{\\"type\\":\\"step_end\\",\\"affected_row_count\\":0,\\"last_insert_rowid\\":null}\\n",
+        );
+        axum::response::Response::builder()
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(axum::body::Body::from(body))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn pipeline_and_cursor_rotate_the_hrana_baton() {
+        use futures_util::StreamExt as _;
+
+        let state = MockHranaState::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = axum::Router::new()
+            .route("/v3/pipeline", axum::routing::post(mock_pipeline))
+            .route("/v3/cursor", axum::routing::post(mock_cursor))
+            .with_state(state.clone());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let mut client = HranaClient::new(&format!("http://{address}"), "mock-token").unwrap();
+        let executed = client.pipeline(vec![json!({
+            "type": "execute",
+            "stmt": { "sql": "SELECT 1" },
+        })]).await.unwrap();
+        assert_eq!(executed[0]["type"], "execute");
+
+        let mut cursor = client.cursor(json!({
+            "steps": [{ "stmt": { "sql": "SELECT 1" } }],
+        })).await.unwrap();
+        let mut entries = Vec::new();
+        while let Some(entry) = cursor.next().await {
+            entries.push(entry.unwrap());
+        }
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[1]["row"][0]["value"], "1");
+
+        let closed = client.pipeline(vec![json!({ "type": "close" })]).await.unwrap();
+        assert_eq!(closed[0]["type"], "close");
+
+        let requests = state.requests.lock().unwrap();
+        assert!(requests[0]["baton"].is_null());
+        assert_eq!(requests[1]["baton"], "b1");
+        assert_eq!(requests[2]["baton"], "b2");
+        server.abort();
+    }
+
 }
