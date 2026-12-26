@@ -180,8 +180,18 @@ impl TursoConn {
         Ok(())
     }
 
-    pub(crate) fn is_autocommit(&self) -> bool {
-        !self.in_transaction
+    pub(crate) async fn is_autocommit(&mut self) -> Result<bool, DatabaseError> {
+        let responses = self.pipeline(vec![json!({ "type": "get_autocommit" })]).await;
+        let responses = self.mark_transport_failure(responses)?;
+        let response = responses.first()
+            .filter(|response| response.get("type").and_then(JsonValue::as_str) == Some("get_autocommit"))
+            .ok_or_else(|| DatabaseError::Protocol("Turso autocommit response was missing or invalid".into()));
+        let response = self.mark_transport_failure(response)?;
+        let is_autocommit = response.get("is_autocommit").and_then(JsonValue::as_bool)
+            .ok_or_else(|| DatabaseError::Protocol("Turso autocommit response omitted its state".into()));
+        let is_autocommit = self.mark_transport_failure(is_autocommit)?;
+        self.in_transaction = !is_autocommit;
+        Ok(is_autocommit)
     }
 
     pub(crate) fn changes(&self) -> u64 {
