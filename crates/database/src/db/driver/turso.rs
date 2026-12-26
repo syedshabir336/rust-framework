@@ -236,14 +236,30 @@ impl TursoConn {
     /// it does not expose the remote query_stream endpoint. This adapter therefore
     /// preserves the stream interface but is buffered until the dependency exposes
     /// a supported remote streaming API.
-    pub(crate) async fn query_stream(
-        &mut self,
+    pub(crate) async fn query_stream<'a>(
+        &'a mut self,
         sql: &str,
         params: &[Value<'static>],
         time_precision: u8,
-    ) -> Result<BoxStream<'static, Result<libsql::Row, DatabaseError>>, DatabaseError> {
-        let rows = self.query_all(sql, params, time_precision).await?;
-        Ok(Box::pin(futures_util::stream::iter(rows.into_iter().map(Ok))))
+    ) -> Result<BoxStream<'a, Result<libsql::Row, DatabaseError>>, DatabaseError> {
+        let map_error = self.error_mapper();
+        let encoded = encode_params(params, time_precision)?;
+        let mut rows = if let Some(transaction) = &self.transaction {
+            transaction.query(sql, encoded).await.map_err(|error| map_error(error))?
+        } else {
+            self.connection.query(sql, encoded).await.map_err(|error| map_error(error))?
+        };
+
+        // Keep libSQL's row cursor alive for the stream lifetime and avoid constructing
+        // a second Vec containing every decoded row. The current libSQL remote transport
+        // still buffers its HTTP response internally; this is lazy adapter-side iteration,
+        // not network-level backpressure.
+        let stream = async_stream::try_stream! {
+            while let Some(row) = rows.next().await.map_err(|error| map_error(error))? {
+                yield row;
+            }
+        };
+        Ok(Box::pin(stream))
     }
 
     /// Read result metadata without requiring the query to return a row.
