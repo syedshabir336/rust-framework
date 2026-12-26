@@ -12,6 +12,7 @@ use crate::db::Value;
 use super::error::DatabaseError;
 use super::turso_hrana::HranaClient;
 use futures_util::stream::BoxStream;
+use futures_util::StreamExt as _;
 
 /// A remote libSQL database and one connection backed by its HTTP client.
 pub(crate) struct TursoConn {
@@ -234,33 +235,43 @@ impl TursoConn {
         Ok(sets)
     }
 
-    /// Return a row stream through the framework API.
-    ///
-    /// libsql 0.10's public Connection API materializes remote query results in Rows;
-    /// it does not expose the remote query_stream endpoint. This adapter therefore
-    /// preserves the stream interface but is buffered until the dependency exposes
-    /// a supported remote streaming API.
-    pub(crate) async fn query_stream<'a>(
-        &'a mut self,
+    /// Stream rows from Hrana's HTTP cursor endpoint without buffering the result set.
+    pub(crate) async fn query_stream(
+        &mut self,
         sql: &str,
         params: &[Value<'static>],
         time_precision: u8,
-    ) -> Result<BoxStream<'a, Result<libsql::Row, DatabaseError>>, DatabaseError> {
-        let map_error = self.error_mapper();
-        let encoded = encode_params(params, time_precision)?;
-        let mut rows = if let Some(transaction) = &self.transaction {
-            transaction.query(sql, encoded).await.map_err(|error| map_error(error))?
-        } else {
-            self.connection.query(sql, encoded).await.map_err(|error| map_error(error))?
-        };
-
-        // Keep libSQL's row cursor alive for the stream lifetime and avoid constructing
-        // a second Vec containing every decoded row. The current libSQL remote transport
-        // still buffers its HTTP response internally; this is lazy adapter-side iteration,
-        // not network-level backpressure.
+    ) -> Result<BoxStream<'static, Result<super::turso_row::TursoRow, DatabaseError>>, DatabaseError> {
+        let stmt = super::turso_hrana::statement(sql, params, time_precision, true)?;
+        let batch = serde_json::json!({
+            "steps": [{ "stmt": stmt }]
+        });
+        let mut entries = self.hrana.cursor(batch).await?;
         let stream = async_stream::try_stream! {
-            while let Some(row) = rows.next().await.map_err(|error| map_error(error))? {
-                yield row;
+            let mut columns: Vec<String> = Vec::new();
+            while let Some(entry) = entries.next().await {
+                let entry = entry?;
+                match entry.get("type").and_then(serde_json::Value::as_str) {
+                    Some("step_begin") => {
+                        let cols = entry.get("cols").and_then(serde_json::Value::as_array)
+                            .ok_or_else(|| DatabaseError::Protocol("Turso cursor omitted column metadata".into()))?;
+                        columns = cols.iter().map(|column| {
+                            column.get("name").and_then(serde_json::Value::as_str).unwrap_or("").to_owned()
+                        }).collect();
+                    }
+                    Some("row") => {
+                        let values = entry.get("row").and_then(serde_json::Value::as_array)
+                            .ok_or_else(|| DatabaseError::Protocol("Turso cursor returned an invalid row".into()))?;
+                        yield super::turso_row::TursoRow::from_hrana(&columns, values)?;
+                    }
+                    Some("step_error") | Some("error") => {
+                        let message = entry.get("error").and_then(|error| error.get("message"))
+                            .and_then(serde_json::Value::as_str).unwrap_or("Turso query failed");
+                        Err(DatabaseError::Protocol(message.to_owned()))?;
+                    }
+                    Some("step_end") => {},
+                    _ => Err(DatabaseError::Protocol("unknown Turso cursor entry".into()))?,
+                }
             }
         };
         Ok(Box::pin(stream))
