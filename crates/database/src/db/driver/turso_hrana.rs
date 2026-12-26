@@ -5,6 +5,7 @@
 
 use base64::Engine as _;
 use serde_json::{Value as JsonValue, json};
+use futures_util::StreamExt as _;
 
 use crate::db::Value;
 use super::error::DatabaseError;
@@ -64,7 +65,7 @@ impl HranaClient {
         let response = self.http
             .post(self.url.clone())
             .bearer_auth(&self.token)
-            .json(&json!({ "baton": self.baton, "requests": requests }))
+            .json(&json!({ "baton": self.baton.clone(), "requests": requests }))
             .send()
             .await
             .map_err(|error| transport_error(error.is_timeout(), error.is_connect()))?;
@@ -111,7 +112,7 @@ impl HranaClient {
         let response = self.http
             .post(cursor_url)
             .bearer_auth(&self.token)
-            .json(&json!({ "baton": self.baton, "batch": batch }))
+            .json(&json!({ "baton": self.baton.clone(), "batch": batch }))
             .send()
             .await
             .map_err(|error| transport_error(error.is_timeout(), error.is_connect()))?;
@@ -188,15 +189,15 @@ pub(super) fn map_statement_error(message: String, code: Option<String>) -> Data
     })
 }
 
-fn transport_error(timeout: bool, connect: bool) -> DatabaseError {
+fn transport_error(timeout: bool, _connect: bool) -> DatabaseError {
     if timeout {
+        // A timeout is ambiguous: the server may have committed a write. Do not mark the
+        // session as safely retryable; return the timeout without automatic replay.
         DatabaseError::Protocol("Turso request timed out".into())
-    } else if connect {
-        DatabaseError::Io(std::io::Error::new(
-            std::io::ErrorKind::ConnectionReset, "could not connect to Turso",
-        ))
     } else {
-        DatabaseError::Protocol("Turso HTTP transport failed".into())
+        DatabaseError::Io(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset, "Turso HTTP transport failed",
+        ))
     }
 }
 
