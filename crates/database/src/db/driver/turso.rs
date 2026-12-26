@@ -294,7 +294,8 @@ impl TursoConn {
     ) -> Result<BoxStream<'a, Result<TursoRow, DatabaseError>>, DatabaseError> {
         let stmt = statement(sql, params, time_precision, true)?;
         let batch = json!({ "steps": [{ "stmt": stmt }] });
-        let mut entries = self.mark_transport_failure(self.cursor(batch).await)?;
+        let cursor = self.cursor(batch).await;
+        let mut entries = self.mark_transport_failure(cursor)?;
         let broken = Arc::clone(&self.broken);
         // Keep the physical connection exclusively borrowed until the cursor has been
         // fully drained. Hrana HTTP requires requests on one baton to be serialized.
