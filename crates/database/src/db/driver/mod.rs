@@ -491,7 +491,7 @@ impl DriverConn {
                 .await
                 .map(|rows| rows.into_iter().map(DriverRow::Sqlite).collect()),
             #[cfg(feature = "database-turso")]
-            Self::Turso(conn) => conn.query_all(sql, params, time_precision).await.and_then(|rows| rows.into_iter().map(|row| TursoRow::try_from(row).map(DriverRow::Turso)).collect()),
+            Self::Turso(conn) => conn.query_all(sql, params, time_precision).await.map(|rows| rows.into_iter().map(DriverRow::Turso).collect()),
         }
     }
 
@@ -521,7 +521,7 @@ impl DriverConn {
                 .await
                 .map(|row| row.map(DriverRow::Sqlite)),
             #[cfg(feature = "database-turso")]
-            Self::Turso(conn) => conn.query_one(sql, params, time_precision).await.and_then(|row| row.map(|row| TursoRow::try_from(row).map(DriverRow::Turso)).transpose()),
+            Self::Turso(conn) => conn.query_one(sql, params, time_precision).await.map(|row| row.map(DriverRow::Turso)),
         }
     }
 
@@ -577,13 +577,8 @@ impl DriverConn {
             #[cfg(feature = "database-turso")]
             Self::Turso(conn) => {
                 let rows = conn.query_all(sql, params, time_precision).await?;
-                let modified = !rows.is_empty();
-                let rows = rows
-                    .into_iter()
-                    .take(limit)
-                    .map(|row| TursoRow::try_from(row).map(DriverRow::Turso))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok((rows, modified))
+                let modified = conn.changes() > 0;
+                Ok((rows.into_iter().take(limit).map(DriverRow::Turso).collect(), modified))
             },
         }
     }
@@ -621,14 +616,9 @@ impl DriverConn {
             #[cfg(feature = "database-turso")]
             Self::Turso(conn) => {
                 let sets = conn.query_batch(sql, params, time_precision).await?;
-                sets.into_iter()
-                    .map(|(rows, result)| {
-                        rows.into_iter()
-                            .map(|row| Ok(DriverRow::Turso(row)))
-                            .collect::<Result<Vec<_>, DatabaseError>>()
-                            .map(|rows| (rows, result))
-                    })
-                    .collect()
+                Ok(sets.into_iter()
+                    .map(|(rows, result)| (rows.into_iter().map(DriverRow::Turso).collect(), result))
+                    .collect())
             },
         }
     }
