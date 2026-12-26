@@ -342,7 +342,18 @@ pub(crate) fn positional_parameter_count(sql: &str) -> usize {
                 (b'[', _) => state = 4,
                 (b'-', Some(b'-')) => { state = 5; i += 1; }
                 (b'/', Some(b'*')) => { state = 6; i += 1; }
-                (b'?', _) => count += 1,
+                (b'?', _) => {
+                    let mut end = i + 1;
+                    while end < bytes.len() && bytes[end].is_ascii_digit() { end += 1; }
+                    if end > i + 1 {
+                        if let Ok(index) = sql[i + 1..end].parse::<usize>() {
+                            count = count.max(index);
+                        }
+                        i = end - 1;
+                    } else {
+                        count += 1;
+                    }
+                },
                 _ => {}
             },
             1 if current == b'\'' => { if next == Some(b'\'') { i += 1; } else { state = 0; } }
@@ -387,6 +398,7 @@ mod tests {
         assert_eq!(statements.len(), 3);
         assert_eq!(positional_parameter_count(statements[1]), 1);
         assert_eq!(positional_parameter_count(statements[2]), 0);
+        assert_eq!(positional_parameter_count("SELECT ?2, ?"), 3);
     }
 
     #[test]
