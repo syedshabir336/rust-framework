@@ -190,10 +190,19 @@ impl HranaClient {
 }
 
 pub(super) fn map_statement_error(message: String, code: Option<String>) -> DatabaseError {
-    let kind = code.as_deref()
-        .and_then(|code| code.parse::<i32>().ok())
-        .map(super::error::classify_sqlite)
-        .unwrap_or(super::error::ErrorKind::Other);
+    let kind = code.as_deref().map(|code| {
+        code.parse::<i32>()
+            .map(super::error::classify_sqlite)
+            .unwrap_or_else(|_| match code {
+                "SQLITE_CONSTRAINT_UNIQUE" | "SQLITE_CONSTRAINT_PRIMARYKEY" => super::error::ErrorKind::UniqueViolation,
+                "SQLITE_CONSTRAINT_FOREIGNKEY" => super::error::ErrorKind::ForeignKeyViolation,
+                "SQLITE_CONSTRAINT_CHECK" => super::error::ErrorKind::CheckViolation,
+                "SQLITE_CONSTRAINT_NOTNULL" => super::error::ErrorKind::NotNullViolation,
+                "SQLITE_BUSY" => super::error::ErrorKind::Busy,
+                "SQLITE_LOCKED" => super::error::ErrorKind::Locked,
+                _ => super::error::ErrorKind::Other,
+            })
+    }).unwrap_or(super::error::ErrorKind::Other);
     DatabaseError::Database(super::error::ServerError {
         message,
         code,
