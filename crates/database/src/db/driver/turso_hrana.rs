@@ -173,7 +173,7 @@ impl HranaClient {
     }
 }
 
-fn map_statement_error(message: String, code: Option<String>) -> DatabaseError {
+pub(super) fn map_statement_error(message: String, code: Option<String>) -> DatabaseError {
     let kind = code.as_deref()
         .and_then(|code| code.parse::<i32>().ok())
         .map(super::error::classify_sqlite)
